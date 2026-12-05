@@ -14,19 +14,30 @@ An implementation for Azure Blob Storage file systems.
 
 ### Configuration
 
+Register the provider from configuration, then inject `IFileService`:
+
+```csharp
+builder.Services.AddFileProviders(builder.Configuration);
+```
+
 ```json
 {
-  "EnvironmentContext": {
-    "ContentRootPath": "/var/app/files",
-    "AllowedRootPaths": [ "\\\\nas\\shared", "/mnt/exports" ]
-  },
-  "StorageAccountConfig": {
-    "StorageAccountName": "myaccount",
-    "AccessKey": "...",
-    "UseLowerCase": true
+  "FileProviders": {
+    "Provider": "AzureBlob",
+    "FileSystem": {
+      "ContentRootPath": "/var/app/files",
+      "AllowedRootPaths": [ "\\\\nas\\shared", "/mnt/exports" ]
+    },
+    "AzureBlob": {
+      "StorageAccountName": "myaccount",
+      "AccessKey": "...",
+      "UseLowerCase": true
+    }
   }
 }
 ```
+
+Set `Provider` to `FileSystem` in development and `AzureBlob` in production (for example in `appsettings.Development.json` and an environment variable `FileProviders__Provider`).
 
 - `FileSystemService` resolves every path under `ContentRootPath`. A full path is accepted only when it falls under one of `AllowedRootPaths`. Paths with `.` or `..` segments are rejected, and a root itself cannot be deleted.
 - `AzureBlobFileService` takes paths as `container/folder/file.ext`. Set `ConnectionString` instead of the account name and key to use a full connection string, or `UseDevelopmentStorage=true` for Azurite.

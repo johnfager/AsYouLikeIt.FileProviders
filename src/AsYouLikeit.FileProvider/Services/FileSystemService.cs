@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace AsYouLikeIt.FileProviders.Services
@@ -50,8 +51,9 @@ namespace AsYouLikeIt.FileProviders.Services
                 .ToList();
         }
 
-        public Task<List<string>> ListSubDirectoriesAsync(string absoluteDirectoryPath)
+        public Task<List<string>> ListSubDirectoriesAsync(string absoluteDirectoryPath, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var fileSystemPath = GetFilePath(absoluteDirectoryPath);
             var dir = new DirectoryInfo(fileSystemPath);
 
@@ -72,8 +74,9 @@ namespace AsYouLikeIt.FileProviders.Services
         }
 
 
-        public Task<List<string>> ListFilesAsync(string absoluteDirectoryPath)
+        public Task<List<string>> ListFilesAsync(string absoluteDirectoryPath, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var fileSystemPath = GetFilePath(absoluteDirectoryPath);
             var dir = new DirectoryInfo(fileSystemPath);
 
@@ -92,8 +95,9 @@ namespace AsYouLikeIt.FileProviders.Services
             return Task.FromResult(files);
         }
 
-        public Task<List<IFileMetadata>> ListFilesWithMetadataAsync(string absoluteDirectoryPath)
+        public Task<List<IFileMetadata>> ListFilesWithMetadataAsync(string absoluteDirectoryPath, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var fileSystemPath = GetFilePath(absoluteDirectoryPath);
             var dir = new DirectoryInfo(fileSystemPath);
             var files = new List<IFileMetadata>();
@@ -108,15 +112,17 @@ namespace AsYouLikeIt.FileProviders.Services
             return Task.FromResult(files);
         }
 
-        public Task<IFileMetadata> GetFileMetadataAsync(string absoluteFilePath)
+        public Task<IFileMetadata> GetFileMetadataAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var fileSystemPath = GetFilePathValidateExists(absoluteFilePath);
             return Task.FromResult(ToMetadata(new FileInfo(fileSystemPath)));
         }
 
 
-        public Task DeleteDirectoryAndContentsAsync(string absoluteDirectoryPath)
+        public Task DeleteDirectoryAndContentsAsync(string absoluteDirectoryPath, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var fileSystemPath = GetFilePath(absoluteDirectoryPath);
             if (IsARoot(fileSystemPath))
             {
@@ -130,24 +136,27 @@ namespace AsYouLikeIt.FileProviders.Services
             return Task.CompletedTask;
         }
 
-        public Task<bool> ExistsAsync(string absoluteFilePath)
+        public Task<bool> ExistsAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var fileSystemPath = GetFilePath(absoluteFilePath);
             return Task.FromResult(File.Exists(fileSystemPath));
         }
 
-        public Task WriteAllBytesAsync(string absoluteFilePath, IEnumerable<byte> data)
+        public Task WriteAllBytesAsync(string absoluteFilePath, IEnumerable<byte> data, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (data == null)
             {
                 throw new ArgumentNullException(nameof(data));
             }
             var fileSystemPath = GetFilePathForWrite(absoluteFilePath);
-            return File.WriteAllBytesAsync(fileSystemPath, data as byte[] ?? data.ToArray());
+            return File.WriteAllBytesAsync(fileSystemPath, data as byte[] ?? data.ToArray(), cancellationToken);
         }
 
-        public async Task WriteStreamAsync(string absoluteFilePath, Stream stream, int bufferSize = 4 * 1024 * 1024)
+        public async Task WriteStreamAsync(string absoluteFilePath, Stream stream, int bufferSize = 4 * 1024 * 1024, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             PathGuard.ValidateReadableStream(stream, nameof(stream));
             PathGuard.ValidateBufferSize(bufferSize, nameof(bufferSize), MaxBufferSize);
 
@@ -163,43 +172,56 @@ namespace AsYouLikeIt.FileProviders.Services
             var fileSystemPath = GetFilePathForWrite(absoluteFilePath);
             using (var fileStream = new FileStream(fileSystemPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize, FileOptions.SequentialScan | FileOptions.Asynchronous))
             {
-                await stream.CopyToAsync(fileStream, bufferSize);
+                await stream.CopyToAsync(fileStream, bufferSize, cancellationToken);
             }
             _logger.LogInformation("Completed upload of {Path} to file system.", absoluteFilePath);
         }
 
 
-        public Task WriteAllTextAsync(string absoluteFilePath, string contents)
+        public Task WriteAllTextAsync(string absoluteFilePath, string contents, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (contents == null)
             {
                 throw new ArgumentNullException(nameof(contents));
             }
             var fileSystemPath = GetFilePathForWrite(absoluteFilePath);
-            return File.WriteAllTextAsync(fileSystemPath, contents);
+            return File.WriteAllTextAsync(fileSystemPath, contents, cancellationToken);
         }
 
-        public async Task<Stream> GetStreamAsync(string absoluteFilePath)
+        public Task<Stream> GetStreamAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var fileSystemPath = GetFilePathValidateExists(absoluteFilePath);
-            return new MemoryStream(await File.ReadAllBytesAsync(fileSystemPath));
+            try
+            {
+                Stream stream = new FileStream(fileSystemPath, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+                return Task.FromResult(stream);
+            }
+            catch (FileNotFoundException)
+            {
+                throw new DataNotFoundException($"File not found: {absoluteFilePath}");
+            }
         }
 
-        public Task<byte[]> ReadAllBytesAsync(string absoluteFilePath)
+        public Task<byte[]> ReadAllBytesAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var fileSystemPath = GetFilePathValidateExists(absoluteFilePath);
-            return File.ReadAllBytesAsync(fileSystemPath);
+            return File.ReadAllBytesAsync(fileSystemPath, cancellationToken);
         }
 
-        public async Task<string> ReadAllTextAsync(string absoluteFilePath)
+        public async Task<string> ReadAllTextAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var fileSystemPath = GetFilePathValidateExists(absoluteFilePath);
-            var bytes = await File.ReadAllBytesAsync(fileSystemPath);
+            var bytes = await File.ReadAllBytesAsync(fileSystemPath, cancellationToken);
             return Encoding.UTF8.GetString(bytes);
         }
 
-        public Task DeleteAsync(string absoluteFilePath)
+        public Task DeleteAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var fileSystemPath = GetFilePathValidateExists(absoluteFilePath);
             File.Delete(fileSystemPath);
             return Task.CompletedTask;
@@ -209,7 +231,7 @@ namespace AsYouLikeIt.FileProviders.Services
 
         private IFileMetadata ToMetadata(FileInfo f)
         {
-            var file = new FileMetdataBase
+            var file = new FileMetadata
             {
                 AbsoluteDirectoryPath = GetAbsolutePath(f.Directory?.FullName), // path relative to the content root, e.g. "content/uploads"
                 AbsoluteFilePath = GetAbsolutePath(f.FullName), // path relative to the content root, e.g. "content/uploads/myfile.txt"
