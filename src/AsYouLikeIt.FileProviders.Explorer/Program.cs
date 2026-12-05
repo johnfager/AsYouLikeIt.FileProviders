@@ -16,6 +16,8 @@ var testIdentitiesAllowed = builder.Environment.IsDevelopment() || authOptions.A
 
 builder.Services.AddSingleton(authOptions);
 builder.Services.AddSingleton<ProfileRegistry>();
+builder.Services.Configure<ReportOptions>(builder.Configuration.GetSection(ExplorerOptions.SectionName + ":Report"));
+builder.Services.AddSingleton<ReportJobStore>();
 builder.Services.AddScoped<ConditionalAntiforgeryFilter>();
 
 // Uploads go through WriteStreamAsync, so allow large bodies.

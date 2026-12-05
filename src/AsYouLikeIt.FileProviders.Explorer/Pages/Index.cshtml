@@ -27,6 +27,7 @@
         <span class="muted">@Model.Profile.Description</span>
     }
     <noscript><button type="submit">Switch</button></noscript>
+    <a class="button report-link" asp-page="/Report" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath">File report</a>
 </form>
 
 <nav class="crumbs" aria-label="Folder">

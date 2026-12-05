@@ -331,6 +331,122 @@ public class ExplorerAppTests : IDisposable
         Assert.DoesNotContain("<textarea", html);
     }
 
+    // A 1x1 transparent PNG.
+    private static readonly byte[] TinyPng = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
+
+    private void CreateReportTree()
+    {
+        Directory.CreateDirectory(Path.Combine(_root, "docs", "x", "y", "z"));
+        Directory.CreateDirectory(Path.Combine(_root, "img"));
+        File.WriteAllText(Path.Combine(_root, "top.txt"), "top");
+        File.WriteAllText(Path.Combine(_root, "docs", "guide.pdf"), "%PDF-1.4");
+        File.WriteAllText(Path.Combine(_root, "docs", "letter.docx"), "doc");
+        File.WriteAllText(Path.Combine(_root, "docs", "x", "y", "z", "deep.json"), "{}");
+        File.WriteAllBytes(Path.Combine(_root, "img", "pic.png"), TinyPng);
+    }
+
+    private static async Task WaitForReportAsync(HttpClient client, string statusUrl)
+    {
+        for (var i = 0; i < 100; i++)
+        {
+            var json = await client.GetStringAsync(statusUrl);
+            if (!json.Contains("\"Running\"")) return;
+            await Task.Delay(100);
+        }
+        Assert.Fail("The report did not finish.");
+    }
+
+    [Fact]
+    public async Task ReportCrawlsEveryLevelAndShowsThumbnailsAndIcons()
+    {
+        CreateReportTree();
+        using var factory = CreateFactory();
+        var client = Client(factory);
+        await SignInAsLocalDeveloperAsync(client);
+
+        var splash = await client.GetStringAsync("/Report?profile=Test&path=");
+        Assert.Contains("Start report", splash);
+        Assert.Contains("It only reads", splash);
+
+        var token = await TokenFromAsync(client, "/Report?profile=Test&path=");
+        var start = await client.PostAsync("/Report?handler=Start&profile=Test&path=", new FormUrlEncodedContent(new Dictionary<string, string> { ["__RequestVerificationToken"] = token }));
+        Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+        var job = Regex.Match(start.Headers.Location!.ToString(), "job=([0-9a-f]{32})").Groups[1].Value;
+        Assert.NotEmpty(job);
+
+        await WaitForReportAsync(client, $"/Report?handler=Status&profile=Test&path=&job={job}");
+        var html = await client.GetStringAsync($"/Report?profile=Test&path=&job={job}");
+
+        foreach (var name in new[] { "top.txt", "guide.pdf", "letter.docx", "deep.json", "pic.png" })
+        {
+            Assert.Contains(name, html);
+        }
+        Assert.Contains("docs/x/y/z", html);
+        Assert.Matches("<span class=\"stat\">5</span><span class=\"muted\">files</span>", html);
+        Assert.Matches("<span class=\"stat\">4</span><span class=\"muted\">levels deep</span>", html);
+        Assert.Contains("handler=Thumbnail", html);
+        Assert.Contains("aria-label=\"PDF file\"", html);
+        Assert.Contains("aria-label=\"Word file\"", html);
+        Assert.Contains("aria-label=\"Text file\"", html);
+        Assert.Contains("aria-label=\"JSON file\"", html);
+
+        var csv = await client.GetStringAsync($"/Report?handler=Csv&profile=Test&path=&job={job}");
+        Assert.Contains("docs/x/y/z/deep.json", csv);
+    }
+
+    [Fact]
+    public async Task ThumbnailsServeOnlyImagesInsideTheProfile()
+    {
+        CreateReportTree();
+        using var factory = CreateFactory();
+        var client = Client(factory);
+        await SignInAsLocalDeveloperAsync(client);
+
+        var image = await client.GetAsync("/Report?handler=Thumbnail&profile=Test&file=img/pic.png");
+        Assert.Equal(HttpStatusCode.OK, image.StatusCode);
+        Assert.Equal("image/png", image.Content.Headers.ContentType!.MediaType);
+        Assert.Equal(TinyPng, await image.Content.ReadAsByteArrayAsync());
+        Assert.Contains("sandbox", image.Headers.GetValues("Content-Security-Policy").Single());
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/Report?handler=Thumbnail&profile=Test&file=docs/guide.pdf")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/Report?handler=Thumbnail&profile=Test&file=../pic.png")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/Report?handler=Thumbnail&profile=Test&file=img/missing.png")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ReportApiRunsInTheBackgroundAndIsPrivateToItsStarter()
+    {
+        CreateReportTree();
+        using var factory = CreateFactory();
+        var agent = Client(factory);
+        agent.DefaultRequestHeaders.Add(ApiKeyHeader, ApiKey);
+
+        var start = await agent.PostAsync("/api/Test/report?path=docs", null);
+        Assert.Equal(HttpStatusCode.Accepted, start.StatusCode);
+        var id = Regex.Match(await start.Content.ReadAsStringAsync(), "\"id\":\"([0-9a-f]{32})\"").Groups[1].Value;
+
+        await WaitForReportAsync(agent, $"/api/report/{id}");
+        var done = await agent.GetStringAsync($"/api/report/{id}");
+        Assert.Contains("\"status\":\"Completed\"", done);
+        Assert.Contains("deep.json", done);
+        Assert.DoesNotContain("top.txt", done); // outside the starting folder
+
+        var someoneElse = Client(factory);
+        await SignInAsLocalDeveloperAsync(someoneElse);
+        Assert.Equal(HttpStatusCode.NotFound, (await someoneElse.GetAsync($"/api/report/{id}")).StatusCode);
+    }
+
+    [Fact]
+    public void ReportCsvNeutralizesSpreadsheetFormulas()
+    {
+        var job = new ReportJob("Test", "", "me");
+        job.Add(new ReportEntry("=cmd|calc.txt", "", "=cmd|calc.txt", ".txt", 1, DateTimeOffset.UnixEpoch, 0, 0));
+        job.Finish(ReportStatus.Completed);
+        var csv = ReportJobStore.ToCsv(job);
+        Assert.Contains("'=cmd|calc.txt", csv);
+        Assert.DoesNotContain(",=cmd", csv);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

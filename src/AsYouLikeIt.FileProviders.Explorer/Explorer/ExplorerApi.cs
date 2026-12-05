@@ -66,7 +66,38 @@ public static class ExplorerApi
                 await service.DeleteDirectoryAndContentsAsync(p, ct);
                 return Results.NoContent();
             }));
+
+        // POST /api/{profile}/report?path=folder  -> starts a deep crawl; poll GET /api/report/{id}
+        api.MapPost("/{profile}/report", (string profile, string? path, HttpContext ctx, ProfileRegistry profiles, ReportJobStore jobs) =>
+            Run(profiles, profile, path, (service, p) =>
+            {
+                var job = jobs.Start(profiles.ResolveName(profile), p, Pages.ReportModel.OwnerOf(ctx.User));
+                return Task.FromResult(Results.Accepted($"/api/report/{job.Id}", ReportJson(job)));
+            }));
+
+        // GET /api/report/{id}  -> progress while running, then every file found
+        api.MapGet("/report/{id}", (string id, HttpContext ctx, ReportJobStore jobs) =>
+        {
+            var job = jobs.Get(id, Pages.ReportModel.OwnerOf(ctx.User));
+            return job == null
+                ? Results.Problem("No report with that id, or it has expired.", statusCode: StatusCodes.Status404NotFound)
+                : Results.Ok(ReportJson(job));
+        });
     }
+
+    private static object ReportJson(ReportJob job) => new
+    {
+        id = job.Id,
+        status = job.Status.ToString(),
+        profile = job.Profile,
+        path = job.StartPath,
+        foldersScanned = job.FoldersScanned,
+        filesFound = job.FilesFound,
+        truncated = job.Truncated,
+        error = job.Error,
+        seconds = Math.Round(job.Elapsed.TotalSeconds, 1),
+        files = job.Status == ReportStatus.Running ? null : job.Entries
+    };
 
     /// <summary>Resolves the profile, keeps the path under the profile's root, and maps library errors to status codes.</summary>
     private static async Task<IResult> Run(ProfileRegistry profiles, string profileName, string? path, Func<IFileService, string, Task<IResult>> action)

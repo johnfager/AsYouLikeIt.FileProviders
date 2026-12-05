@@ -9,7 +9,7 @@ Every pull request adds one line under `Unreleased`. At release time, `Unrelease
 
 ### Added
 - Azure without a stored key: with `StorageAccountName` (or `ServiceUri`) and no `AccessKey`, `AzureBlobFileService` uses Microsoft Entra ID through `DefaultAzureCredential` (managed identity in Azure, developer sign-in locally). `ManagedIdentityClientId` picks a user-assigned identity, and a constructor overload takes any `TokenCredential`.
-- `AsYouLikeIt.FileProviders.Explorer`, a local web app in the solution for browsing and changing files through `IFileService`, with Google sign-in, configurable test accounts, API-key header sign-in and a JSON API for agents, and switchable local and Azure profiles. It is not packaged.
+- `AsYouLikeIt.FileProviders.Explorer`, a local web app in the solution for browsing and changing files through `IFileService`, with Google sign-in, configurable test accounts, API-key header sign-in and a JSON API for agents, switchable local and Azure profiles, and a background file report that lists every file below a folder with image thumbnails. It is not packaged.
 - `FileServiceFactory.Create(FileProviderOptions)` builds a provider directly, for apps that need several storage locations at once.
 - `services.AddFileProviders(configuration)` registers the `IFileService` named by `FileProviders:Provider` (`FileSystem` or `AzureBlob`), so each environment picks its storage in configuration. An overload takes an `Action<FileProviderOptions>`.
 - `ContentTypes.FromFileName`, and Azure uploads now set `Content-Type` from the file extension.

@@ -128,6 +128,8 @@ All paths are relative to the profile's `RootPath`. Errors come back as `applica
 | `PUT /api/{profile}/file?path=docs/a.txt` | Creates or replaces a file from the request body |
 | `DELETE /api/{profile}/file?path=docs/a.txt` | Deletes a file |
 | `DELETE /api/{profile}/folder?path=docs` | Deletes a folder and its contents |
+| `POST /api/{profile}/report?path=docs` | Starts a file report on a folder and everything below it. Returns 202 with the report's `id` |
+| `GET /api/report/{id}` | The report's progress, then every file found once `status` is `Completed` |
 
 ```
 curl -H "X-Explorer-Api-Key: $KEY" "https://localhost:7180/api/Local/folder?path="
@@ -161,6 +163,23 @@ Each entry under `Explorer:Profiles` is one storage location, picked from the dr
 - **Azurite** is the local Azure Storage emulator. Start it with `npx azurite-blob --skipApiVersionCheck`.
 - For a **test storage account**, keep the key out of the repo. Either set it as a user secret (`dotnet user-secrets set "Explorer:Profiles:AzureTest:AzureBlob:AccessKey" "<key>"`), or leave `AccessKey` empty to sign in with your Azure account (`az login`). That needs the **Storage Blob Data Contributor** role on the account.
 
+## File report
+
+**File report**, at the top right of any folder, lists every file under that folder, however deep it goes, in one table. First a screen explains what the report does. When you press **Start report**, the crawl runs in the background, and a waiting screen shows the counts as they grow. When the crawl finishes, the page shows the table:
+
+- Each row shows the file name with its folder, a preview, the type, size, last modified time, depth below the starting folder and the number of metadata entries.
+- Images get a thumbnail. PDF, Word, text and JSON files get their own icons, and any other file shows its extension.
+- You can filter by name or folder, download the table as CSV, or run the report again.
+
+The report only reads. It uses `ListFilesWithMetadataAsync` and `ListSubDirectoriesAsync`, listing a few folders at a time. Reports are kept in memory for an hour, and only the person who started one can see it. Settings go under `Explorer:Report`:
+
+| Setting | Default | Does |
+| --- | --- | --- |
+| `MaxFiles` | 25000 | Stops the crawl after this many files |
+| `Parallelism` | 4 | How many folders are listed at once |
+| `MaxThumbnailMegabytes` | 8 | Larger images show an icon instead of a thumbnail |
+| `KeepMinutes` | 60 | How long a finished report is kept |
+
 ## What each action calls
 
 | Action | `IFileService` method |
@@ -172,5 +191,6 @@ Each entry under `Explorer:Profiles` is one storage location, picked from the dr
 | Download | `GetStreamAsync` |
 | Rename | `GetStreamAsync`, `WriteStreamAsync`, `DeleteAsync` (the interface has no rename) |
 | Delete, Delete folder | `DeleteAsync`, `DeleteDirectoryAndContentsAsync` |
+| File report | `ListFilesWithMetadataAsync`, `ListSubDirectoriesAsync` for every folder; `GetFileMetadataAsync`, `GetStreamAsync` for thumbnails |
 
 Errors from the library, such as a rejected `..` path or a missing file, are shown on the page as the library reports them. So is unreachable storage, such as Azurite not running.
