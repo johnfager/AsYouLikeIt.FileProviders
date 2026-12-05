@@ -54,7 +54,7 @@ public class ReportModel : ExplorerPageModel
         }
         catch (Exception ex) when (IsExpected(ex))
         {
-            ErrorMessage = Describe(ex);
+            ErrorMessage = Describe(ex, ProfileName);
             return RedirectToPage("/Report", new { profile = ProfileName, path = CurrentPath });
         }
     }

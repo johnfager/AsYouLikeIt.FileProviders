@@ -116,15 +116,15 @@ public static class ExplorerApi
         }
         catch (Exception ex) when (ex.GetType().Name == "DataNotFoundException")
         {
-            return Results.Problem(ExplorerPageModel.Describe(ex), statusCode: StatusCodes.Status404NotFound);
+            return Results.Problem(ExplorerPageModel.Describe(ex, profileName), statusCode: StatusCodes.Status404NotFound);
         }
         catch (Exception ex) when (ex is Azure.RequestFailedException or AggregateException or HttpRequestException && ExplorerPageModel.IsExpected(ex))
         {
-            return Results.Problem(ExplorerPageModel.Describe(ex), statusCode: StatusCodes.Status502BadGateway);
+            return Results.Problem(ExplorerPageModel.Describe(ex, profileName), statusCode: StatusCodes.Status502BadGateway);
         }
         catch (Exception ex) when (ExplorerPageModel.IsExpected(ex))
         {
-            return Results.Problem(ExplorerPageModel.Describe(ex), statusCode: StatusCodes.Status400BadRequest);
+            return Results.Problem(ExplorerPageModel.Describe(ex, profileName), statusCode: StatusCodes.Status400BadRequest);
         }
     }
 }

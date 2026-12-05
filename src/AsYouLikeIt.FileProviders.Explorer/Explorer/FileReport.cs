@@ -140,7 +140,7 @@ public class ReportJobStore
         catch (Exception ex) when (ExplorerPageModel.IsExpected(ex))
         {
             _logger.LogWarning(ex, "Report {Id} failed", job.Id);
-            job.Finish(ReportStatus.Failed, ExplorerPageModel.Describe(ex));
+            job.Finish(ReportStatus.Failed, ExplorerPageModel.Describe(ex, job.Profile));
         }
         catch (Exception ex)
         {

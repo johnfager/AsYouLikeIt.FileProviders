@@ -126,6 +126,11 @@ app.UseAuthorization();
 app.MapRazorPages();
 app.MapExplorerApi();
 
+foreach (var (name, profile) in explorerOptions.Profiles.Where(p => ProfileRegistry.UsesAzureSignIn(p.Value)))
+{
+    app.Logger.LogWarning("Profile '{Profile}' has no AzureBlob:AccessKey or ConnectionString, so it signs in with your Azure account (az login). To use a key instead, run: dotnet user-secrets set \"Explorer:Profiles:{Profile}:AzureBlob:AccessKey\" \"<key>\"", name, name);
+}
+
 if (!testIdentitiesAllowed && (authOptions.UsableTestAccounts.Any() || authOptions.UsableApiKeys.Any()))
 {
     app.Logger.LogWarning("Test accounts and API keys are configured but ignored outside Development. Set Authentication:AllowTestIdentitiesOutsideDevelopment to use them here.");

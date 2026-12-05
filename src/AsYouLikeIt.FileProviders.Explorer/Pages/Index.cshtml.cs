@@ -38,7 +38,7 @@ public class IndexModel : ExplorerPageModel
         catch (Exception ex) when (IsExpected(ex))
         {
             Logger.LogInformation(ex, "Listing failed");
-            LoadError = Describe(ex);
+            LoadError = Describe(ex, ProfileName);
         }
         return Page();
     }
@@ -135,7 +135,7 @@ public class IndexModel : ExplorerPageModel
         }
         catch (Exception ex) when (IsExpected(ex))
         {
-            ErrorMessage = Describe(ex);
+            ErrorMessage = Describe(ex, ProfileName);
             return BackToFolder();
         }
     }

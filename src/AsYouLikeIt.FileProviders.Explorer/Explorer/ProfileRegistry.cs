@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using AsYouLikeIt.FileProviders.Services;
+using Azure.Core;
+using Azure.Identity;
 using Microsoft.Extensions.Options;
 
 namespace AsYouLikeIt.FileProviders.Explorer.Explorer;
@@ -19,7 +21,10 @@ public class ProfileRegistry
         _options = options.Value;
         _loggerFactory = loggerFactory;
         _environment = environment;
+        _developerCredential = new Lazy<TokenCredential?>(CreateDeveloperCredential);
     }
+
+    private readonly Lazy<TokenCredential?> _developerCredential;
 
     public IReadOnlyCollection<string> Names => _options.Profiles.Keys;
 
@@ -42,8 +47,28 @@ public class ProfileRegistry
         {
             throw new InvalidOperationException($"Profile '{name}' uses Azure, so it needs a RootPath (the container name) under {ExplorerOptions.SectionName}:Profiles:{name}:RootPath.");
         }
-        return _services.GetOrAdd(name, _ => new Lazy<IFileService>(() => FileServiceFactory.Create(Prepare(profile), _loggerFactory))).Value;
+        return _services.GetOrAdd(name, _ => new Lazy<IFileService>(() => FileServiceFactory.Create(Prepare(profile), _loggerFactory, UsesAzureSignIn(profile) ? _developerCredential.Value : null))).Value;
     }
+
+    /// <summary>True for an Azure profile with no access key or connection string, which signs in with an Azure account instead.</summary>
+    public static bool UsesAzureSignIn(ExplorerProfile profile) =>
+        Services.FileServiceFactoryNames.IsAzure(profile.Provider)
+        && string.IsNullOrWhiteSpace(profile.AzureBlob?.AccessKey)
+        && string.IsNullOrWhiteSpace(profile.AzureBlob?.ConnectionString);
+
+    /// <summary>
+    /// On a developer's machine, sign in with the developer's own tools (az login, azd, Visual Studio, environment variables)
+    /// and skip managed identity: probing for it off Azure can stall a request for minutes while the storage client retries.
+    /// Elsewhere, null lets the library use its default, which includes managed identity.
+    /// </summary>
+    private TokenCredential? CreateDeveloperCredential() => _environment.IsDevelopment()
+        ? new DefaultAzureCredential(new DefaultAzureCredentialOptions
+        {
+            ExcludeManagedIdentityCredential = true,
+            ExcludeWorkloadIdentityCredential = true,
+            CredentialProcessTimeout = TimeSpan.FromSeconds(15)
+        })
+        : null;
 
     // A relative ContentRootPath (such as "App_Data/files") is taken relative to the app's folder.
     private FileProviderOptions Prepare(ExplorerProfile profile)

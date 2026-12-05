@@ -447,6 +447,26 @@ public class ExplorerAppTests : IDisposable
         Assert.DoesNotContain(",=cmd", csv);
     }
 
+    [Fact]
+    public async Task AzureProfileWithoutAKeyFailsFastWithTheFix()
+    {
+        // Regression: with no key, sign-in probed for managed identity and the page spun for minutes with no message.
+        using var factory = CreateFactory().WithWebHostBuilder(b => b
+            .UseSetting("Explorer:Profiles:NoKey:Provider", "AzureBlob")
+            .UseSetting("Explorer:Profiles:NoKey:RootPath", "profiles")
+            .UseSetting("Explorer:Profiles:NoKey:AzureBlob:StorageAccountName", "explorertestnokey"));
+        var client = Client(factory);
+        client.DefaultRequestHeaders.Add(ApiKeyHeader, ApiKey);
+
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var response = await client.GetAsync("/api/NoKey/folder");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(45), $"Took {clock.Elapsed}");
+        Assert.False(response.IsSuccessStatusCode);
+        Assert.Contains("Explorer:Profiles:NoKey:AzureBlob:AccessKey", await response.Content.ReadAsStringAsync());
+
+        Assert.Contains("No access key: using Azure sign-in", await client.GetStringAsync("/?profile=NoKey"));
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

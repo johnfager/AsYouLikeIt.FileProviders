@@ -74,6 +74,7 @@ Whichever you choose, the profile reads and writes the real container. Uploads, 
 
 ### If it doesn't connect
 
+- **"No access key: using Azure sign-in" next to the profile, or "Azure sign-in failed"**: the app found no `AccessKey` for that profile name. Set it with `dotnet user-secrets set "Explorer:Profiles:<profile>:AzureBlob:AccessKey" "<key>"`, using the exact profile name, and restart. The startup log lists every profile without a key. In Development the app skips managed identity, so a missing key fails in seconds instead of hanging.
 - **403 or "AuthorizationFailure"**: the key is wrong or stored under a different profile name, or your Azure account lacks the role. Check `dotnet user-secrets list`.
 - **The page reports the storage can't be reached**: the account's **Networking** settings may allow only certain networks. Add your IP address or test from an allowed network.
 - **"Container name is not valid"**: container names must be 3 to 63 lowercase letters, digits and hyphens.

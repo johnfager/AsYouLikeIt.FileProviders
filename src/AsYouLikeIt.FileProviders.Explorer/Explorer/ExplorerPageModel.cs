@@ -60,7 +60,7 @@ public abstract class ExplorerPageModel : PageModel
         catch (Exception ex) when (IsExpected(ex))
         {
             Logger.LogInformation(ex, "Storage call failed");
-            ErrorMessage = Describe(ex);
+            ErrorMessage = Describe(ex, ProfileName);
             return false;
         }
     }
@@ -72,10 +72,15 @@ public abstract class ExplorerPageModel : PageModel
         // The Azure SDK wraps repeated connection failures (storage unreachable) in an AggregateException.
         || (ex is AggregateException agg && agg.InnerExceptions.Count > 0 && agg.InnerExceptions.All(IsExpected));
 
-    public static string Describe(Exception ex) => ex switch
+    public static string Describe(Exception ex, string? profile = null) => ex switch
     {
+        // With no access key, the app signs in with the developer's Azure account; say how to fix either way.
+        Azure.Identity.AuthenticationFailedException or Azure.Identity.CredentialUnavailableException =>
+            $"Azure sign-in failed, because this profile has no access key and the app could not sign in with your Azure account. "
+            + $"Store the key with: dotnet user-secrets set \"Explorer:Profiles:{profile ?? "<profile>"}:AzureBlob:AccessKey\" \"<key>\" "
+            + $"(or run az login). Details: {FirstLine(ex.Message)}",
         AggregateException agg when agg.InnerExceptions.Count > 0 =>
-            $"The storage service could not be reached after {agg.InnerExceptions.Count} tries. Last error: {Describe(agg.InnerExceptions[^1])}",
+            $"The storage service could not be reached after {agg.InnerExceptions.Count} tries. Last error: {Describe(agg.InnerExceptions[^1], profile)}",
         Azure.RequestFailedException rfe => $"Azure returned {rfe.Status} {rfe.ErrorCode}: {FirstLine(rfe.Message)}",
         // FriendlyArgumentException keeps the specific reason in its result's error list, not in Message.
         AsYouLikeIt.Sdk.Common.Exceptions.FriendlyException fe when fe.FriendlyResult?.Errors?.Count > 0 =>

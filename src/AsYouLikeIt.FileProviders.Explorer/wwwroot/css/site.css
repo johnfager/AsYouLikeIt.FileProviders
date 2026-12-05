@@ -88,3 +88,4 @@ button.big { font-size: 1rem; padding: 9px 22px; }
 .report .folder-path { font-size: 0.8rem; word-break: break-all; }
 .nowrap { white-space: nowrap; }
 .report-link { margin-left: auto; }
+.badge.warn { background: #fef3c7; color: #92400e; }

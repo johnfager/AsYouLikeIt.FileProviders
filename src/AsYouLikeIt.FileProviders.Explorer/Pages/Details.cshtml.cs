@@ -26,7 +26,7 @@ public class DetailsModel : ExplorerPageModel
         }
         catch (Exception ex) when (IsExpected(ex))
         {
-            LoadError = Describe(ex);
+            LoadError = Describe(ex, ProfileName);
         }
         return Page();
     }

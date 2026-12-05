@@ -26,6 +26,10 @@
     {
         <span class="muted">@Model.Profile.Description</span>
     }
+    @if (ProfileRegistry.UsesAzureSignIn(Model.Profile))
+    {
+        <span class="badge warn" title="No AzureBlob:AccessKey is set for this profile, so the app uses your Azure account (az login).">No access key: using Azure sign-in</span>
+    }
     <noscript><button type="submit">Switch</button></noscript>
     <a class="button report-link" asp-page="/Report" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath">File report</a>
 </form>
