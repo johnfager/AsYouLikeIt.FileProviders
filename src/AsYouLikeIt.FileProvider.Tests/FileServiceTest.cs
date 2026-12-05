@@ -1,53 +1,204 @@
 using AsYouLikeIt.FileProviders;
 using AsYouLikeIt.FileProviders.Services;
+using AsYouLikeIt.Sdk.Common.Exceptions;
 using AsYouLikeIt.Sdk.Common.Extensions;
 using AsYouLikeIt.Sdk.Common.Utilities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Moq;
 using System.Security.Cryptography;
+using System.Text;
 
 namespace AsYouLikeIt.FileProvider.Tests
 {
 
+    /// <summary>
+    /// Runs against Azure Storage. Configure it with, in order of preference:
+    /// the FILEPROVIDERS_TEST_AZURE_CONNECTION_STRING environment variable, or the StorageAccountConfig
+    /// section of appsettings.development.json. With neither, it uses the Azurite emulator
+    /// ("UseDevelopmentStorage=true"), which must be running: `npx azurite-blob`.
+    /// </summary>
     public class AzureBlobFileServiceTests : FileServiceTest
     {
+        public const string ConnectionStringVariable = "FILEPROVIDERS_TEST_AZURE_CONNECTION_STRING";
 
         public AzureBlobFileServiceTests()
         {
-            // Build the configuration
+            _fileService = new AzureBlobFileService(CreateConfig(), new Mock<ILogger<AzureBlobFileService>>().Object);
+        }
+
+        internal static StorageAccountConfig CreateConfig()
+        {
             var configuration = new ConfigurationBuilder()
                 .SetBasePath(AppContext.BaseDirectory)
-                .AddJsonFile("appsettings.development.json")
+                .AddJsonFile("appsettings.development.json", optional: true)
                 .Build();
 
-            // Bind the configuration to the strongly typed class
             var storageAccountConfig = new StorageAccountConfig();
             configuration.GetSection(nameof(StorageAccountConfig)).Bind(storageAccountConfig);
 
-            var loggerMoq = new Mock<ILogger<AzureBlobFileService>>();
-
-            _fileService = new AzureBlobFileService(storageAccountConfig, loggerMoq.Object);
+            var fromEnvironment = Environment.GetEnvironmentVariable(ConnectionStringVariable);
+            if (!string.IsNullOrWhiteSpace(fromEnvironment))
+            {
+                storageAccountConfig.ConnectionString = fromEnvironment;
+                storageAccountConfig.UseLowerCase = true;
+            }
+            else if (string.IsNullOrWhiteSpace(storageAccountConfig.ConnectionString) && string.IsNullOrWhiteSpace(storageAccountConfig.StorageAccountName))
+            {
+                storageAccountConfig.ConnectionString = "UseDevelopmentStorage=true";
+                storageAccountConfig.UseLowerCase = true;
+            }
+            return storageAccountConfig;
         }
 
         [Fact]
         public async Task ValidateProjectXmlCase()
         {
+            // Mixed-case paths are lowered on the way in, so the same mixed-case path finds the file again.
             var filePath = "testprojectdefinitions/projectdefs/test1/ProjectSpecification.xml";
+            await _fileService.WriteAllTextAsync(filePath, "<project />");
             Assert.True(await _fileService.ExistsAsync(filePath));
             var xmlData = await _fileService.ReadAllTextAsync(filePath);
             Assert.True(!string.IsNullOrWhiteSpace(xmlData));
+            await _fileService.DeleteDirectoryAndContentsAsync("testprojectdefinitions/projectdefs/test1");
         }
 
+        [Fact]
+        public async Task DirectoryExistsFindsVirtualFolders()
+        {
+            var service = (AzureBlobFileService)_fileService;
+            var directoryPath = $"{TEST_CONTAINER_NAME}/DirectoryExists/inner";
+            await _fileService.WriteAllTextAsync($"{directoryPath}/file.txt", "x");
+
+            Assert.True(await service.DirectoryExistsAsync(directoryPath));
+            Assert.True(await service.DirectoryExistsAsync($"{TEST_CONTAINER_NAME}/DirectoryExists"));
+            Assert.False(await service.DirectoryExistsAsync($"{TEST_CONTAINER_NAME}/DirectoryExists/missing"));
+
+            await _fileService.DeleteDirectoryAndContentsAsync($"{TEST_CONTAINER_NAME}/DirectoryExists");
+        }
+
+        [Theory]
+        [InlineData("ab/file.txt")] // too short
+        [InlineData("my_container/file.txt")] // underscore
+        [InlineData("-container/file.txt")] // leading hyphen
+        public async Task InvalidContainerNamesAreRejected(string path)
+        {
+            await Assert.ThrowsAsync<FriendlyArgumentException>(() => _fileService.WriteAllTextAsync(path, "x"));
+        }
+
+        [Fact]
+        public void ConstructorRejectsMissingCredentials()
+        {
+            Assert.Throws<ArgumentNullException>(() => new AzureBlobFileService(null!, null!));
+            Assert.Throws<ArgumentException>(() => new AzureBlobFileService(new StorageAccountConfig { StorageAccountName = "acct" }, null!));
+        }
     }
 
     public class FileSystemServiceTests : FileServiceTest
     {
+        private readonly string _rootPath;
+
         public FileSystemServiceTests()
         {
-            var environmentContext = new EnvironmentContext() { ContentRootPath = Format.PathMerge(AppContext.BaseDirectory, "test-file-store") };
+            _rootPath = Path.Combine(AppContext.BaseDirectory, "test-file-store");
+            var environmentContext = new EnvironmentContext() { ContentRootPath = _rootPath };
             var loggerMoq = new Mock<ILogger<FileSystemService>>();
             _fileService = new FileSystemService(environmentContext, loggerMoq.Object);
+        }
+
+        [Fact]
+        public async Task FilesAreWrittenAsRealFolders()
+        {
+            // Regression: on Linux and macOS, paths were joined with '\', producing one flat file name.
+            var filePath = $"{TEST_CONTAINER_NAME}/RealFolders/a/b.txt";
+            await _fileService.WriteAllTextAsync(filePath, "x");
+            Assert.True(File.Exists(Path.Combine(_rootPath, TEST_CONTAINER_NAME, "RealFolders", "a", "b.txt")));
+            await _fileService.DeleteDirectoryAndContentsAsync($"{TEST_CONTAINER_NAME}/RealFolders");
+        }
+
+        private FileSystemService CreateWithAllowedRoot(string allowedRoot) =>
+            new FileSystemService(new EnvironmentContext { ContentRootPath = _rootPath, AllowedRootPaths = new List<string> { allowedRoot } }, null!);
+
+        [Fact]
+        public async Task FullPathsUnderAnAllowedRootAreUsedAsIs()
+        {
+            var share = Path.Combine(Path.GetTempPath(), "fp-share-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var service = CreateWithAllowedRoot(share);
+                var fullPath = Path.Combine(share, "reports", "a.csv");
+
+                await service.WriteAllTextAsync(fullPath, "x");
+                Assert.True(File.Exists(fullPath));
+                Assert.Equal("x", await service.ReadAllTextAsync(fullPath));
+
+                var metadata = await service.GetFileMetadataAsync(fullPath);
+                Assert.Equal(fullPath, metadata.AbsoluteFilePath);
+
+                // Relative paths still go to the content root.
+                await service.WriteAllTextAsync($"{TEST_CONTAINER_NAME}/AllowedRoot/b.txt", "y");
+                Assert.True(File.Exists(Path.Combine(_rootPath, TEST_CONTAINER_NAME, "AllowedRoot", "b.txt")));
+                await service.DeleteDirectoryAndContentsAsync($"{TEST_CONTAINER_NAME}/AllowedRoot");
+
+                // The allowed root itself cannot be deleted, but folders below it can.
+                await Assert.ThrowsAsync<FriendlyArgumentException>(() => service.DeleteDirectoryAndContentsAsync(share));
+                await service.DeleteDirectoryAndContentsAsync(Path.Combine(share, "reports"));
+                Assert.False(File.Exists(fullPath));
+            }
+            finally
+            {
+                if (Directory.Exists(share)) Directory.Delete(share, recursive: true);
+            }
+        }
+
+        [Fact]
+        public async Task SiblingOfAnAllowedRootIsNotAllowed()
+        {
+            // An allowed root of ".../share" must not accept ".../share2" (the boundary check).
+            var share = Path.Combine(Path.GetTempPath(), "fp-share-" + Guid.NewGuid().ToString("N"));
+            var sibling = Path.Combine(share + "2", "x.txt");
+            var service = CreateWithAllowedRoot(share);
+
+            if (OperatingSystem.IsWindows())
+            {
+                // A rooted path outside every root is refused.
+                await Assert.ThrowsAsync<FriendlyArgumentException>(() => service.WriteAllTextAsync(sibling, "x"));
+            }
+            else
+            {
+                // On Linux and macOS a leading '/' is also how callers write root-relative paths,
+                // so a full path outside every root is mapped under the content root, never onto the sibling.
+                await service.WriteAllTextAsync(sibling, "x");
+                Assert.False(File.Exists(sibling));
+                Assert.True(File.Exists(Path.Combine(_rootPath, sibling.TrimStart('/'))));
+                Directory.Delete(Path.Combine(_rootPath, sibling.TrimStart('/').Split('/')[0]), recursive: true);
+            }
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData("/")]
+        [InlineData("\\")]
+        public async Task DeletingTheRootIsRefused(string path)
+        {
+            await _fileService.WriteAllTextAsync($"{TEST_CONTAINER_NAME}/RootGuard/keep.txt", "x");
+            await Assert.ThrowsAsync<FriendlyArgumentException>(() => _fileService.DeleteDirectoryAndContentsAsync(path));
+            Assert.True(await _fileService.ExistsAsync($"{TEST_CONTAINER_NAME}/RootGuard/keep.txt"));
+            await _fileService.DeleteDirectoryAndContentsAsync($"{TEST_CONTAINER_NAME}/RootGuard");
+        }
+
+        [Fact]
+        public async Task NotFoundMessageDoesNotRevealServerPath()
+        {
+            var ex = await Assert.ThrowsAsync<DataNotFoundException>(() => _fileService.ReadAllBytesAsync($"{TEST_CONTAINER_NAME}/missing/file.bin"));
+            Assert.DoesNotContain(_rootPath, ex.Message);
+        }
+
+        [Fact]
+        public void ConstructorRejectsMissingRoot()
+        {
+            Assert.Throws<ArgumentNullException>(() => new FileSystemService(null!, null!));
+            Assert.Throws<ArgumentException>(() => new FileSystemService(new EnvironmentContext(), null!));
         }
     }
 
@@ -58,7 +209,7 @@ namespace AsYouLikeIt.FileProvider.Tests
         protected IFileService _fileService;
 #pragma warning restore CS8618 // Non-nullable field must contain a non-null value when exiting constructor. Consider adding the 'required' modifier or declaring as nullable.
 
-        private const string TEST_CONTAINER_NAME = "testcontainer";
+        protected const string TEST_CONTAINER_NAME = "testcontainer";
 
         [Fact]
         public void ValidateService()
@@ -72,7 +223,7 @@ namespace AsYouLikeIt.FileProvider.Tests
             var str1 = "My file contents 1";
             var str2 = "Second file contents.\nEnd of line.";
 
-            var filePath = $"{TEST_CONTAINER_NAME}/ValidateMultipleFileServiceWriteTextAsync/validation/test.txt";
+            var filePath = $"{TEST_CONTAINER_NAME}/ValidateFileServiceWriteTextAsync/validation/test.txt";
 
             await _fileService.WriteAllTextAsync(filePath, str1);
             Assert.True(await _fileService.ExistsAsync(filePath));
@@ -351,7 +502,7 @@ namespace AsYouLikeIt.FileProvider.Tests
             await _fileService.WriteAllBytesAsync(filePathSub, bytes1);
 
             var dirs = await _fileService.ListSubDirectoriesAsync(directoryPath);
-            Assert.Equal(1, dirs.Count);
+            Assert.Single(dirs);
 
             var files = await _fileService.ListFilesAsync(directoryPath);
 
@@ -466,6 +617,118 @@ namespace AsYouLikeIt.FileProvider.Tests
             }
 
             await _fileService.DeleteDirectoryAndContentsAsync(directoryPath);
+        }
+
+        // ---- Protections shared by every provider ----
+
+        [Theory]
+        [InlineData("../outside.txt")]
+        [InlineData("testcontainer/../../outside.txt")]
+        [InlineData("testcontainer/a/../b.txt")]
+        [InlineData("testcontainer\\..\\..\\outside.txt")]
+        [InlineData("testcontainer/./a.txt")]
+        public async Task DotSegmentsAreRejected(string path)
+        {
+            await Assert.ThrowsAsync<FriendlyArgumentException>(() => _fileService.WriteAllTextAsync(path, "x"));
+            await Assert.ThrowsAsync<FriendlyArgumentException>(() => _fileService.ReadAllTextAsync(path));
+            await Assert.ThrowsAsync<FriendlyArgumentException>(() => _fileService.ExistsAsync(path));
+            await Assert.ThrowsAsync<FriendlyArgumentException>(() => _fileService.DeleteAsync(path));
+            await Assert.ThrowsAsync<FriendlyArgumentException>(() => _fileService.DeleteDirectoryAndContentsAsync(path));
+        }
+
+        [Fact]
+        public async Task NullArgumentsAreRejected()
+        {
+            await Assert.ThrowsAsync<ArgumentNullException>(() => _fileService.ExistsAsync(null!));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => _fileService.ReadAllBytesAsync(null!));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => _fileService.WriteAllBytesAsync($"{TEST_CONTAINER_NAME}/n/x.bin", null!));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => _fileService.WriteAllTextAsync($"{TEST_CONTAINER_NAME}/n/x.txt", null!));
+            await Assert.ThrowsAsync<ArgumentNullException>(() => _fileService.WriteStreamAsync($"{TEST_CONTAINER_NAME}/n/x.bin", null!));
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(-1)]
+        public async Task InvalidBufferSizeIsRejected(int bufferSize)
+        {
+            using var stream = new MemoryStream(new byte[] { 1, 2, 3 });
+            await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _fileService.WriteStreamAsync($"{TEST_CONTAINER_NAME}/buffer/x.bin", stream, bufferSize));
+        }
+
+        [Fact]
+        public async Task DeleteDirectoryLeavesSiblingsWithSamePrefix()
+        {
+            var basePath = $"{TEST_CONTAINER_NAME}/PrefixSiblings";
+            await _fileService.WriteAllTextAsync($"{basePath}/2024/a.txt", "a");
+            await _fileService.WriteAllTextAsync($"{basePath}/2024-archive/b.txt", "b");
+            await _fileService.WriteAllTextAsync($"{basePath}/2024.txt", "c");
+
+            await _fileService.DeleteDirectoryAndContentsAsync($"{basePath}/2024");
+
+            Assert.False(await _fileService.ExistsAsync($"{basePath}/2024/a.txt"));
+            Assert.True(await _fileService.ExistsAsync($"{basePath}/2024-archive/b.txt"));
+            Assert.True(await _fileService.ExistsAsync($"{basePath}/2024.txt"));
+
+            await _fileService.DeleteDirectoryAndContentsAsync(basePath);
+        }
+
+        [Fact]
+        public async Task GetFileMetadataMatchesListedMetadata()
+        {
+            var directoryPath = $"{TEST_CONTAINER_NAME}/MetadataMatch/inner";
+            await _fileService.WriteAllBytesAsync($"{directoryPath}/data.json", GenerateRandomBytes(64));
+
+            var listed = Assert.Single(await _fileService.ListFilesWithMetadataAsync(directoryPath));
+            var single = await _fileService.GetFileMetadataAsync($"{directoryPath}/data.json");
+
+            Assert.Equal(directoryPath, single.AbsoluteDirectoryPath, ignoreCase: true);
+            Assert.Equal($"{directoryPath}/data.json", single.AbsoluteFilePath, ignoreCase: true);
+            Assert.Equal(listed.AbsoluteDirectoryPath, single.AbsoluteDirectoryPath);
+            Assert.Equal(listed.AbsoluteFilePath, single.AbsoluteFilePath);
+            Assert.Equal("data.json", single.FileName);
+            Assert.Equal(".json", single.Extension);
+            Assert.Equal(64, single.Size);
+
+            await _fileService.DeleteDirectoryAndContentsAsync($"{TEST_CONTAINER_NAME}/MetadataMatch");
+        }
+
+        [Fact]
+        public async Task MissingFilesThrowDataNotFound()
+        {
+            var path = $"{TEST_CONTAINER_NAME}/Missing/nothing-here.bin";
+            await Assert.ThrowsAsync<DataNotFoundException>(() => _fileService.GetFileMetadataAsync(path));
+            await Assert.ThrowsAsync<DataNotFoundException>(() => _fileService.ReadAllBytesAsync(path));
+            await Assert.ThrowsAsync<DataNotFoundException>(() => _fileService.GetStreamAsync(path));
+            await Assert.ThrowsAsync<DataNotFoundException>(() => _fileService.DeleteAsync(path));
+        }
+
+        [Fact]
+        public async Task NonAsciiFileNamesRoundTrip()
+        {
+            var path = $"{TEST_CONTAINER_NAME}/Unicode/résumé.txt";
+            await _fileService.WriteAllTextAsync(path, "hello");
+            Assert.Equal("hello", await _fileService.ReadAllTextAsync(path));
+
+            using (var stream = new MemoryStream(Encoding.UTF8.GetBytes("streamed")))
+            {
+                await _fileService.WriteStreamAsync(path, stream, 4);
+            }
+            Assert.Equal("streamed", await _fileService.ReadAllTextAsync(path));
+
+            await _fileService.DeleteDirectoryAndContentsAsync($"{TEST_CONTAINER_NAME}/Unicode");
+        }
+
+        [Fact]
+        public async Task SmallBufferStreamWriteRoundTrips()
+        {
+            var bytes = GenerateRandomBytes(1000);
+            var path = $"{TEST_CONTAINER_NAME}/SmallBuffer/data.bin";
+            using (var stream = new MemoryStream(bytes))
+            {
+                await _fileService.WriteStreamAsync(path, stream, 333);
+            }
+            Assert.True(bytes.SequenceEqual(await _fileService.ReadAllBytesAsync(path)));
+            await _fileService.DeleteAsync(path);
         }
 
         #region helpers

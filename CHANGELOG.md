@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to this package are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Every pull request adds one line under `Unreleased`. At release time, `Unreleased` is renamed to the version and date.
+
+## [Unreleased]
+
+### Added
+- `EnvironmentContext.AllowedRootPaths`: extra folders, such as a shared drive or a mount, that callers may address with a full path.
+- `StorageAccountConfig.ConnectionString`, used as is when set (for example `UseDevelopmentStorage=true` for Azurite).
+- CI on Linux and Windows, with the Azure tests running against Azurite, and a tag-driven release workflow that publishes to nuget.org. See `RELEASING.md`.
+
+### Changed
+- **Breaking:** `FileSystemService` rejects paths that resolve outside `ContentRootPath` and the allowed roots, and refuses to delete a root itself.
+- **Breaking:** Both services reject paths with `.` or `..` segments, null paths and null content, with `FriendlyArgumentException` or `ArgumentNullException`.
+- **Breaking:** `AzureBlobFileService` validates container names against Azure's rules before calling Azure.
+- **Breaking:** `EnvironmentContext.UseForwardSlashes` no longer affects disk access. Paths accept either slash and use the platform separator.
+- `FileSystemService` lists files and folders sorted by name, so results are the same on every platform.
+- `AzureBlobFileService` reuses one `BlobServiceClient`, creates each container once per instance, and no longer creates containers on reads.
+- Not-found errors report the caller's path instead of the server's disk path.
+- Depends on `AsYouLikeIt.Sdk.Common` 5.0.0.
+
+### Fixed
+- `FileSystemService` on Linux and macOS joined paths with `\`, writing one flat file instead of folders.
+- `AzureBlobFileService.DeleteDirectoryAndContentsAsync("a/2024")` also deleted `a/2024-archive/...` and `a/2024.txt`.
+- `AzureBlobFileService` writes wiped `ContentType` and could leave a blob without its hash or metadata. Headers and metadata now go in the same request as the content.
+- `AzureBlobFileService` failed to write files with non-ASCII names, because metadata values must be ASCII. They are now percent-encoded.
+- `AzureBlobFileService.GetFileMetadataAsync` put the file name in `AbsoluteDirectoryPath`, left a trailing `/` on `AbsoluteFilePath`, never set `Extension`, and threw Azure's `RequestFailedException` for a missing blob instead of `DataNotFoundException`.
+- `AzureBlobFileService.DirectoryExistsAsync` always returned false for folders.
+- `AzureBlobFileService.WriteStreamAsync` staged short blocks when the source stream returned partial reads, and logged `%%`.
+- The test project's reference to the library failed on case-sensitive file systems.

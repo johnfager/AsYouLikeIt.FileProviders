@@ -1,11 +1,12 @@
 ﻿using AsYouLikeIt.Sdk.Common.Exceptions;
 using AsYouLikeIt.Sdk.Common.Extensions;
-using AsYouLikeIt.Sdk.Common.Utilities;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 
@@ -16,15 +17,37 @@ namespace AsYouLikeIt.FileProviders.Services
 
         public const string IDENTIFIER = nameof(FileSystemService);
 
+        private const int MaxBufferSize = 100 * 1024 * 1024; // 100 MB
+
+        private static readonly StringComparison PathComparison =
+            RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || RuntimeInformation.IsOSPlatform(OSPlatform.OSX)
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
         private readonly ILogger<FileSystemService> _logger;
         private readonly EnvironmentContext _environmentContext;
+
+        // The content root, as a full path without a trailing separator (unless it is a drive or file system root).
+        private readonly string _rootPath;
+
+        // Extra roots (shared drives, mounts) that callers may address with a full path.
+        private readonly List<string> _allowedRootPaths;
 
         public string ImplementationIdentifier => IDENTIFIER;
 
         public FileSystemService(EnvironmentContext environmentContext, ILogger<FileSystemService> logger)
         {
-            _logger = logger;
-            _environmentContext = environmentContext;
+            _environmentContext = environmentContext ?? throw new ArgumentNullException(nameof(environmentContext));
+            if (string.IsNullOrWhiteSpace(environmentContext.ContentRootPath))
+            {
+                throw new ArgumentException($"{nameof(EnvironmentContext)}.{nameof(EnvironmentContext.ContentRootPath)} is required.", nameof(environmentContext));
+            }
+            _logger = logger ?? NullLogger<FileSystemService>.Instance;
+            _rootPath = NormalizeRoot(environmentContext.ContentRootPath);
+            _allowedRootPaths = (environmentContext.AllowedRootPaths ?? new List<string>())
+                .Where(x => !string.IsNullOrWhiteSpace(x))
+                .Select(NormalizeRoot)
+                .ToList();
         }
 
         public Task<List<string>> ListSubDirectoriesAsync(string absoluteDirectoryPath)
@@ -41,6 +64,8 @@ namespace AsYouLikeIt.FileProviders.Services
                 {
                     directories.Add(d.Name);
                 }
+                // The file system returns entries in no particular order on Linux; sort by name so results are stable on every platform.
+                directories.Sort(StringComparer.OrdinalIgnoreCase);
             }
 
             return Task.FromResult(directories);
@@ -61,6 +86,7 @@ namespace AsYouLikeIt.FileProviders.Services
                 {
                     files.Add(f.Name);
                 }
+                files.Sort(StringComparer.OrdinalIgnoreCase);
             }
 
             return Task.FromResult(files);
@@ -73,22 +99,10 @@ namespace AsYouLikeIt.FileProviders.Services
             var files = new List<IFileMetadata>();
             if (dir.Exists)
             {
-                var fileInfos = dir.GetFiles();
+                var fileInfos = dir.GetFiles().OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase);
                 foreach (var f in fileInfos)
                 {
-                    var file = new FileMetdataBase
-                    {
-                        AbsoluteDirectoryPath = GetAbsolutePath(f.Directory?.FullName), // absolute directory path for display/storage purposes, e.g. "/content/uploads"
-                        AbsoluteFilePath = GetAbsolutePath(f.FullName), // absolute file path for display/storage purposes, e.g. "/content/uploads/myfile.txt"
-                        FileName = f.Name, // file name
-                        Extension = GetFileExtenstion(f.Name), // file extension (e.g., ".txt", ".jpg"). This is typically used for file type identification and handling.
-                        Size = f.Length, // size in bytes
-                        LastModified = new DateTimeOffset(f.LastWriteTimeUtc, TimeSpan.Zero) // last modified date
-                    };
-                    file.Metadata ??= new Dictionary<string, string>(StringComparer.Ordinal); // ensure the metadata dictionary is initialized
-                    file.Metadata["FullPath"] = f.FullName; // ensure we have the full path in the metadata for consistency
-                    file.Metadata["FullDirectoryPath"] = f.Directory?.FullName; // add the directory path to the metadata for reference
-                    files.Add(file);
+                    files.Add(ToMetadata(f));
                 }
             }
             return Task.FromResult(files);
@@ -96,31 +110,18 @@ namespace AsYouLikeIt.FileProviders.Services
 
         public Task<IFileMetadata> GetFileMetadataAsync(string absoluteFilePath)
         {
-            var fileSystemPath = GetFilePath(absoluteFilePath);
-            if (!File.Exists(fileSystemPath))
-            {
-                throw new DataNotFoundException($"File not found: {fileSystemPath}");
-            }
-            var f = new FileInfo(fileSystemPath);
-            var file = new FileMetdataBase
-            {
-                AbsoluteDirectoryPath = GetAbsolutePath(f.Directory?.FullName), // absolute directory path for display/storage purposes, e.g. "/content/uploads"
-                AbsoluteFilePath = GetAbsolutePath(f.FullName), // absolute file path for display/storage purposes, e.g. "/content/uploads/myfile.txt"
-                FileName = f.Name, // file name
-                Extension = GetFileExtenstion(f.Name), // file extension (e.g., ".txt", ".jpg"). This is typically used for file type identification and handling.
-                Size = f.Length, // size in bytes
-                LastModified = new DateTimeOffset(f.LastWriteTimeUtc, TimeSpan.Zero) // last modified date
-            };
-            file.Metadata ??= new Dictionary<string, string>(StringComparer.Ordinal); // ensure the metadata dictionary is initialized
-            file.Metadata["FullPath"] = f.FullName; // ensure we have the full path in the metadata for consistency
-            file.Metadata["FullDirectoryPath"] = f.Directory?.FullName; // add the directory path to the metadata for reference
-            return Task.FromResult<IFileMetadata>(file);
+            var fileSystemPath = GetFilePathValidateExists(absoluteFilePath);
+            return Task.FromResult(ToMetadata(new FileInfo(fileSystemPath)));
         }
 
 
         public Task DeleteDirectoryAndContentsAsync(string absoluteDirectoryPath)
         {
             var fileSystemPath = GetFilePath(absoluteDirectoryPath);
+            if (IsARoot(fileSystemPath))
+            {
+                throw new FriendlyArgumentException(nameof(absoluteDirectoryPath), "Deleting the content root or an allowed root is not allowed. Pass a directory below it.");
+            }
             var dir = new DirectoryInfo(fileSystemPath);
             if (dir.Exists)
             {
@@ -137,51 +138,44 @@ namespace AsYouLikeIt.FileProviders.Services
 
         public Task WriteAllBytesAsync(string absoluteFilePath, IEnumerable<byte> data)
         {
-            var fileSystemPath = GetFilePath(absoluteFilePath);
-            var fileInfo = new FileInfo(fileSystemPath);
-            if (fileSystemPath != null && !fileInfo.Directory.Exists)
+            if (data == null)
             {
-                Directory.CreateDirectory(fileInfo.Directory.FullName);
+                throw new ArgumentNullException(nameof(data));
             }
-            return File.WriteAllBytesAsync(fileSystemPath, data.ToArray());
+            var fileSystemPath = GetFilePathForWrite(absoluteFilePath);
+            return File.WriteAllBytesAsync(fileSystemPath, data as byte[] ?? data.ToArray());
         }
 
         public async Task WriteStreamAsync(string absoluteFilePath, Stream stream, int bufferSize = 4 * 1024 * 1024)
         {
-			long totalBytes = 0;
+            PathGuard.ValidateReadableStream(stream, nameof(stream));
+            PathGuard.ValidateBufferSize(bufferSize, nameof(bufferSize), MaxBufferSize);
 
-			if (stream.CanSeek)
-			{
-				totalBytes = stream.Length;
-				_logger.LogDebug($"WriteStreamAsync '{absoluteFilePath}' - stream length: {totalBytes}");
-			}
-			else
-			{
-				_logger.LogDebug($"WriteStreamAsync '{absoluteFilePath}' - stream does not support length");
-			}
-
-			var fileSystemPath = GetFilePath(absoluteFilePath);
-			var fileInfo = new FileInfo(fileSystemPath);
-			if (fileSystemPath != null && !fileInfo.Directory.Exists)
-			{
-				Directory.CreateDirectory(fileInfo.Directory.FullName);
-			}
-			using (var fileStream = new FileStream(fileSystemPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize, FileOptions.SequentialScan))
-			{
-				await stream.CopyToAsync(fileStream);
-			}
-			_logger.LogInformation($"Completed upload of {absoluteFilePath} to file system.");
-		}
-
-
-		public Task WriteAllTextAsync(string absoluteFilePath, string contents)
-        {
-            var fileSystemPath = GetFilePath(absoluteFilePath);
-            var fileInfo = new FileInfo(fileSystemPath);
-            if (fileSystemPath != null && !fileInfo.Directory.Exists)
+            if (stream.CanSeek)
             {
-                Directory.CreateDirectory(fileInfo.Directory.FullName);
+                _logger.LogDebug("WriteStreamAsync '{Path}' - stream length: {Length}", absoluteFilePath, stream.Length);
             }
+            else
+            {
+                _logger.LogDebug("WriteStreamAsync '{Path}' - stream does not support length", absoluteFilePath);
+            }
+
+            var fileSystemPath = GetFilePathForWrite(absoluteFilePath);
+            using (var fileStream = new FileStream(fileSystemPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize, FileOptions.SequentialScan | FileOptions.Asynchronous))
+            {
+                await stream.CopyToAsync(fileStream, bufferSize);
+            }
+            _logger.LogInformation("Completed upload of {Path} to file system.", absoluteFilePath);
+        }
+
+
+        public Task WriteAllTextAsync(string absoluteFilePath, string contents)
+        {
+            if (contents == null)
+            {
+                throw new ArgumentNullException(nameof(contents));
+            }
+            var fileSystemPath = GetFilePathForWrite(absoluteFilePath);
             return File.WriteAllTextAsync(fileSystemPath, contents);
         }
 
@@ -211,13 +205,57 @@ namespace AsYouLikeIt.FileProviders.Services
             return Task.CompletedTask;
         }
 
-        //public Task<string[]> GetAllFilePathsOfType(string absoluteDirectoryPath, string fileType)
-        //{
-        //    var files = Directory.GetFiles(GetFilePath(absoluteDirectoryPath), $"*.{fileType}", SearchOption.AllDirectories);
-        //    return Task.FromResult(files);
-        //}
-
         #region helpers
+
+        private IFileMetadata ToMetadata(FileInfo f)
+        {
+            var file = new FileMetdataBase
+            {
+                AbsoluteDirectoryPath = GetAbsolutePath(f.Directory?.FullName), // path relative to the content root, e.g. "content/uploads"
+                AbsoluteFilePath = GetAbsolutePath(f.FullName), // path relative to the content root, e.g. "content/uploads/myfile.txt"
+                FileName = f.Name,
+                Extension = GetFileExtenstion(f.Name),
+                Size = f.Length,
+                LastModified = new DateTimeOffset(f.LastWriteTimeUtc, TimeSpan.Zero)
+            };
+            file.Metadata ??= new Dictionary<string, string>(StringComparer.Ordinal);
+            file.Metadata["FullPath"] = f.FullName;
+            file.Metadata["FullDirectoryPath"] = f.Directory?.FullName;
+            return file;
+        }
+
+        private static string NormalizeRoot(string contentRootPath)
+        {
+            var full = Path.GetFullPath(contentRootPath.Trim());
+            var trimmed = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            // Keep the separator on a file system or drive root ("/" or "C:\"), where it is part of the path.
+            if (trimmed.Length == 0 || trimmed.EndsWith(Path.VolumeSeparatorChar.ToString(), StringComparison.Ordinal))
+            {
+                return full;
+            }
+            return trimmed;
+        }
+
+        private bool IsUnderRoot(string fullPath) => IsUnder(fullPath, _rootPath);
+
+        private bool IsUnderAllowedRoot(string fullPath) => _allowedRootPaths.Any(root => IsUnder(fullPath, root));
+
+        private bool IsARoot(string fullPath) =>
+            string.Equals(fullPath, _rootPath, PathComparison)
+            || _allowedRootPaths.Any(root => string.Equals(fullPath, root, PathComparison));
+
+        private static bool IsUnder(string fullPath, string root)
+        {
+            if (string.Equals(fullPath, root, PathComparison))
+            {
+                return true;
+            }
+            // Compare on a separator boundary, so a root of "C:\data" does not match "C:\data2".
+            var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar.ToString(), StringComparison.Ordinal)
+                ? root
+                : root + Path.DirectorySeparatorChar;
+            return fullPath.StartsWith(rootWithSeparator, PathComparison);
+        }
 
         private string GetAbsolutePath(string fullPath)
         {
@@ -226,34 +264,82 @@ namespace AsYouLikeIt.FileProviders.Services
                 return string.Empty;
             }
 
-            if (!fullPath.StartsWith(_environmentContext.ContentRootPath, StringComparison.OrdinalIgnoreCase))
+            if (!IsUnderRoot(fullPath))
             {
-                // if the full path does not start with the content root path, return it as is, this should not happen in normal circumstances
-                _logger.LogWarning($"The full path '{fullPath}' does not start with the content root path '{_environmentContext.ContentRootPath}'");
+                if (IsUnderAllowedRoot(fullPath))
+                {
+                    // Files on an allowed root are addressed by their full path, so return it unchanged.
+                    return fullPath;
+                }
+                // if the full path is not under any root, return it as is, this should not happen in normal circumstances
+                _logger.LogWarning("The full path '{FullPath}' is not under the content root path '{RootPath}'", fullPath, _rootPath);
                 return fullPath;
             }
 
-            var length = _environmentContext.ContentRootPath.Length;
-            var absolutePath = fullPath.Substring(length).SwitchBackSlashToForwardSlash().StripAllLeadingAndTrailingSlashes(); // ensure we are using the correct slash for the environment context
-            return absolutePath;
+            return fullPath.Substring(_rootPath.Length).SwitchBackSlashToForwardSlash().StripAllLeadingAndTrailingSlashes();
         }
 
-        private string GetFilePath(string absoluteFilePath) =>
-            _environmentContext.UseForwardSlashes
-            ? Path.GetFullPath(Format.PathMergeForwardSlashes(_environmentContext.ContentRootPath, absoluteFilePath.SwitchBackSlashToForwardSlash()))
-            : Path.GetFullPath(Format.PathMerge(_environmentContext.ContentRootPath, absoluteFilePath.SwitchForwardSlashToBackSlash()));
+        /// <summary>
+        /// Maps a path onto the local file system. A full path under one of
+        /// <see cref="EnvironmentContext.AllowedRootPaths"/> is used as is; any other path is taken as
+        /// relative to the content root. A path that would resolve outside every root is refused.
+        /// </summary>
+        private string GetFilePath(string absoluteFilePath)
+        {
+            PathGuard.ValidatePath(absoluteFilePath, nameof(absoluteFilePath));
+
+            if (_allowedRootPaths.Count > 0 && Path.IsPathRooted(absoluteFilePath.Trim()))
+            {
+                var candidate = Path.GetFullPath(absoluteFilePath.Trim());
+                if (IsUnderAllowedRoot(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            // Accept either slash from callers, then join with this platform's separator.
+            // (Joining with '\' on Linux or macOS produces a single file whose name contains backslashes.)
+            var relative = absoluteFilePath.Trim()
+                .Replace('\\', '/')
+                .Trim('/')
+                .Replace('/', Path.DirectorySeparatorChar);
+
+            var fullPath = relative.Length == 0
+                ? _rootPath
+                : Path.GetFullPath(Path.Combine(_rootPath, relative));
+
+            if (!IsUnderRoot(fullPath))
+            {
+                throw new FriendlyArgumentException(nameof(absoluteFilePath), $"{nameof(absoluteFilePath)} '{absoluteFilePath}' resolves outside the content root.");
+            }
+
+            return fullPath;
+        }
+
+        private string GetFilePathForWrite(string absoluteFilePath)
+        {
+            var fileSystemPath = GetFilePath(absoluteFilePath);
+            if (IsARoot(fileSystemPath))
+            {
+                throw new FriendlyArgumentException(nameof(absoluteFilePath), $"{nameof(absoluteFilePath)} must name a file.");
+            }
+            var directory = Path.GetDirectoryName(fileSystemPath);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+            return fileSystemPath;
+        }
 
         private string GetFilePathValidateExists(string absoluteFilePath)
         {
             var fileName = GetFilePath(absoluteFilePath);
             if (!File.Exists(fileName))
             {
-                throw new DataNotFoundException(fileName);
+                // Report the caller's path, not the server's disk layout.
+                throw new DataNotFoundException($"File not found: {absoluteFilePath}");
             }
-            else
-            {
-                return fileName;
-            }
+            return fileName;
         }
 
         private string GetFileExtenstion(string fileName)
