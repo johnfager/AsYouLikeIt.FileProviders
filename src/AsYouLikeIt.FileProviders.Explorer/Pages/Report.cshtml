@@ -150,7 +150,7 @@ else if (job.Status == ReportStatus.Cancelled)
             var kind = FileKinds.For(e.Extension);
             <tr data-search="@(e.FilePath.ToLowerInvariant())">
                 <td>
-                    <a class="details-link" asp-page="/Details" asp-route-profile="@Model.ProfileName" asp-route-path="@e.Folder" asp-route-name="@e.FileName">@e.FileName</a>
+                    <a class="details-link" asp-page="/Details" asp-route-profile="@Model.ProfileName" asp-route-path="@e.Folder" asp-route-name="@e.FileName" target="profile_page">@e.FileName</a>
                     <div class="folder-path muted">@(string.IsNullOrEmpty(e.Folder) ? "(root)" : e.Folder)</div>
                 </td>
                 <td class="preview">
