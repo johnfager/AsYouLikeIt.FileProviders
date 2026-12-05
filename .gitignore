@@ -399,3 +399,6 @@ FodyWeavers.xsd
 
 # JetBrains Rider
 *.sln.iml
+
+# Explorer test app: local files written through the FileSystem profile
+src/AsYouLikeIt.FileProviders.Explorer/App_Data/

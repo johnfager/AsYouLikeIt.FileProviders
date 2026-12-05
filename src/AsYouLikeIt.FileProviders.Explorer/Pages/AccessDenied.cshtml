@@ -1,0 +1,12 @@
+@page
+@using System.Security.Claims
+@{
+    ViewData["Title"] = "Access denied";
+}
+<div class="panel narrow">
+    <h1>Access denied</h1>
+    <p>You are signed in as <strong>@(User.FindFirstValue(ClaimTypes.Email) ?? "an unknown account")</strong>, which is not in <code>Authentication:AllowedEmails</code>.</p>
+    <form method="post" asp-page="/Login" asp-page-handler="Logout">
+        <button type="submit">Sign out and try another account</button>
+    </form>
+</div>

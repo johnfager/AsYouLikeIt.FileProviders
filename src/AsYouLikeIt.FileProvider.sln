@@ -7,6 +7,10 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AsYouLikeit.FileProviders",
 EndProject
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "AsYouLikeIt.FileProvider.Tests", "AsYouLikeIt.FileProvider.Tests\AsYouLikeIt.FileProvider.Tests.csproj", "{93ABA8EB-B289-4814-8C0A-014433BB34C3}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AsYouLikeIt.FileProviders.Explorer", "AsYouLikeIt.FileProviders.Explorer\AsYouLikeIt.FileProviders.Explorer.csproj", "{1194C9D2-1335-42F9-98DD-14D60D4BD380}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "AsYouLikeIt.FileProviders.Explorer.Tests", "AsYouLikeIt.FileProviders.Explorer.Tests\AsYouLikeIt.FileProviders.Explorer.Tests.csproj", "{6951755F-D53F-4466-876E-BA229432800D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -21,6 +25,14 @@ Global
 		{93ABA8EB-B289-4814-8C0A-014433BB34C3}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{93ABA8EB-B289-4814-8C0A-014433BB34C3}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{93ABA8EB-B289-4814-8C0A-014433BB34C3}.Release|Any CPU.Build.0 = Release|Any CPU
+		{1194C9D2-1335-42F9-98DD-14D60D4BD380}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{1194C9D2-1335-42F9-98DD-14D60D4BD380}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{1194C9D2-1335-42F9-98DD-14D60D4BD380}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{1194C9D2-1335-42F9-98DD-14D60D4BD380}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6951755F-D53F-4466-876E-BA229432800D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6951755F-D53F-4466-876E-BA229432800D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6951755F-D53F-4466-876E-BA229432800D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6951755F-D53F-4466-876E-BA229432800D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

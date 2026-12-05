@@ -1,0 +1,32 @@
+@page
+@model LoginModel
+@{
+    ViewData["Title"] = "Sign in";
+}
+<div class="panel narrow">
+    <h1>Sign in</h1>
+    <p>This app browses and changes files through <code>IFileService</code>. Only the Google accounts listed in <code>Authentication:AllowedEmails</code> can use it.</p>
+
+    @if (Model.GoogleConfigured)
+    {
+        <form method="post" asp-page-handler="Google" asp-route-returnUrl="@Model.ReturnUrl">
+            <button type="submit" class="primary">Sign in with Google</button>
+        </form>
+        @if (!Model.HasAllowedEmails)
+        {
+            <p class="alert error">No accounts are allowed yet. Add your address to <code>Authentication:AllowedEmails</code>.</p>
+        }
+    }
+    else
+    {
+        <p class="alert error">Google sign-in is not configured. Set <code>Authentication:Google:ClientId</code> and <code>ClientSecret</code> with <code>dotnet user-secrets</code>; the README has the steps.</p>
+    }
+
+    @if (Model.LocalSignInAvailable)
+    {
+        <form method="post" asp-page-handler="Local" asp-route-returnUrl="@Model.ReturnUrl">
+            <button type="submit">Continue as local developer</button>
+        </form>
+        <p class="muted">Shown because <code>AllowLocalDeveloperSignIn</code> is on, the app runs in Development, and you are on this machine.</p>
+    }
+</div>

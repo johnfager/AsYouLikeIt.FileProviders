@@ -1,0 +1,45 @@
+@page
+@model DetailsModel
+@{
+    ViewData["Title"] = Model.Name;
+}
+<p><a asp-page="/Index" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath">&larr; Back to @Model.CurrentPath</a></p>
+<h1>@Model.Name</h1>
+
+@if (Model.LoadError != null)
+{
+    <div class="alert error" role="alert">@Model.LoadError</div>
+}
+else if (Model.Metadata != null)
+{
+    var m = Model.Metadata;
+    <table class="props">
+        <tr><th>ExistsAsync</th><td>@Model.Exists</td></tr>
+        <tr><th>FileName</th><td>@m.FileName</td></tr>
+        <tr><th>Extension</th><td>@m.Extension</td></tr>
+        <tr><th>AbsoluteFilePath</th><td><code>@m.AbsoluteFilePath</code></td></tr>
+        <tr><th>AbsoluteDirectoryPath</th><td><code>@m.AbsoluteDirectoryPath</code></td></tr>
+        <tr><th>Size</th><td>@PathHelper.FormatSize(m.Size) (@m.Size.ToString("N0") bytes)</td></tr>
+        <tr><th>LastModified</th><td>@m.LastModified.ToString("u")</td></tr>
+    </table>
+
+    <h2>Metadata</h2>
+    @if (m.Metadata == null || m.Metadata.Count == 0)
+    {
+        <p class="muted">None.</p>
+    }
+    else
+    {
+        <table class="props">
+            @foreach (var pair in m.Metadata.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
+            {
+                <tr><th>@pair.Key</th><td><code>@pair.Value</code></td></tr>
+            }
+        </table>
+    }
+
+    <p class="row-actions">
+        <a class="button" asp-page="/Index" asp-page-handler="Download" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath" asp-route-name="@Model.Name">Download</a>
+        <a class="button" asp-page="/Edit" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath" asp-route-name="@Model.Name">Edit</a>
+    </p>
+}
