@@ -2,15 +2,82 @@
 
 A local web app for trying the library by hand: browse folders, upload, download, edit, rename and delete files, and see each file's metadata, on the local file system or Azure Blob Storage. It references the library project directly, so a change to the library shows up on the next run. It is not packaged or published.
 
-## Run it
+## Set up your machine
 
-```
-cd src/AsYouLikeIt.FileProviders.Explorer
-cp appsettings.Development.template.json appsettings.Development.json   # git ignores this file
-dotnet run
-```
+You need the [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0). For a real Azure storage account, you also need its name, a container, and either an access key or the Azure CLI.
 
-Then open https://localhost:7180.
+1. Create your own settings file. Git ignores it, so it holds your machine's paths and profiles:
+
+   ```
+   cd src/AsYouLikeIt.FileProviders.Explorer
+   cp appsettings.Development.template.json appsettings.Development.json
+   ```
+
+2. Choose a sign-in method (see [Sign-in](#sign-in)). The quickest is to set `Authentication:AllowLocalDeveloperSignIn` to `true` in that file.
+3. Add your storage profiles under `Explorer:Profiles` (see [Storage profiles](#storage-profiles)). Remove any template profiles you don't use, because a profile with placeholder values fails when you open it.
+4. Store every secret with `dotnet user-secrets`, run from the Explorer folder. Never put a secret in `appsettings.json` or the template.
+5. Run the app with `dotnet run` and open https://localhost:7180.
+
+### Where settings come from
+
+Settings are read in this order, and a later source overrides an earlier one:
+
+1. `appsettings.json` (committed, no secrets)
+2. `appsettings.Development.json` (yours, git-ignored)
+3. User secrets (yours, stored outside the repo, Development only)
+4. Environment variables, using `__` for `:` (for example `Explorer__Profiles__AzureTest__AzureBlob__AccessKey`)
+
+User secrets are kept in your user profile, not the repo. On macOS and Linux they are in `~/.microsoft/usersecrets/asyoulikeit-fileproviders-explorer/secrets.json`, and on Windows in `%APPDATA%\Microsoft\UserSecrets\asyoulikeit-fileproviders-explorer\secrets.json`. To check what is set, run `dotnet user-secrets list`. The command prints the values, so don't paste its output anywhere.
+
+### Secrets reference
+
+| Secret | Needed for |
+| --- | --- |
+| `Authentication:Google:ClientId`, `Authentication:Google:ClientSecret` | Google sign-in |
+| `Authentication:TestAccounts:{n}:Password` | A test account's password (8+ characters) |
+| `Authentication:ApiKeys:{n}:Key` | An agent API key (16+ characters) |
+| `Explorer:Profiles:{profile}:AzureBlob:AccessKey` | An Azure profile that uses an account key |
+| `Explorer:Profiles:{profile}:AzureBlob:ConnectionString` | An Azure profile that uses a connection string instead |
+
+`{profile}` must match the profile's name in `appsettings.Development.json` exactly. If it doesn't, the key is never used, and the app falls back to Azure sign-in.
+
+### Connect to an Azure storage account
+
+1. Add a profile to `appsettings.Development.json`. `RootPath` is the container. Set `UseLowerCase` to `false` to browse existing blobs whose names have capital letters:
+
+   ```json
+   "AzureTest": {
+     "Description": "Test storage account",
+     "Provider": "AzureBlob",
+     "RootPath": "<container>",
+     "AzureBlob": { "StorageAccountName": "<account name>", "UseLowerCase": false }
+   }
+   ```
+
+2. Get the account key. In the Azure portal, open the storage account, then **Security + networking > Access keys**, and copy **key1**. Or use the CLI:
+
+   ```
+   az storage account keys list --account-name <account name> --query "[0].value" -o tsv
+   ```
+
+3. Store the key as a user secret:
+
+   ```
+   dotnet user-secrets set "Explorer:Profiles:AzureTest:AzureBlob:AccessKey" "<key>"
+   ```
+
+4. Restart the app and pick the profile from the drop-down.
+
+To use no key at all, skip steps 2 and 3. Instead, give your Azure account the **Storage Blob Data Contributor** role on the storage account, and run `az login`. With no `AccessKey` or `ConnectionString`, the app signs in as you.
+
+Whichever you choose, the profile reads and writes the real container. Uploads, edits, renames and deletes change live data, so use a test account or container.
+
+### If it doesn't connect
+
+- **403 or "AuthorizationFailure"**: the key is wrong or stored under a different profile name, or your Azure account lacks the role. Check `dotnet user-secrets list`.
+- **The page reports the storage can't be reached**: the account's **Networking** settings may allow only certain networks. Add your IP address or test from an allowed network.
+- **"Container name is not valid"**: container names must be 3 to 63 lowercase letters, digits and hyphens.
+- **A key was shared by mistake**: rotate it in the portal (**Access keys > Rotate key**), then set the new one with `dotnet user-secrets set`.
 
 ## Sign-in
 
