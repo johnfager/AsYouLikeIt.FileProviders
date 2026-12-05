@@ -20,6 +20,10 @@ public class DetailsModel : ExplorerPageModel
     [BindProperty(SupportsGet = true)]
     public string Name { get; set; } = string.Empty;
 
+    /// <summary>True when the report loads this page into its pop-up, so the page renders without the site layout.</summary>
+    [BindProperty(SupportsGet = true)]
+    public bool Modal { get; set; }
+
     public IFileMetadata? Metadata { get; private set; }
     public bool Exists { get; private set; }
     public string? LoadError { get; private set; }

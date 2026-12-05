@@ -2,8 +2,13 @@
 @model DetailsModel
 @{
     ViewData["Title"] = Model.Name;
+    // In the report's pop-up, only this page's content is loaded into the dialog.
+    if (Model.Modal) Layout = null;
 }
-<p><a asp-page="/Index" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath">&larr; Back to @Model.CurrentPath</a></p>
+@if (!Model.Modal)
+{
+    <p><a asp-page="/Index" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath">&larr; Back to @Model.CurrentPath</a></p>
+}
 <h1>@Model.Name</h1>
 
 @if (Model.LoadError != null)

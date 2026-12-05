@@ -481,6 +481,12 @@ public class ExplorerAppTests : IDisposable
 
         var pdf = await client.GetStringAsync("/Details?profile=Test&path=docs&name=guide.pdf");
         Assert.DoesNotContain("image-preview", pdf);
+
+        // The report's pop-up loads the page without the site layout.
+        var modal = await client.GetStringAsync("/Details?profile=Test&path=docs&name=guide.pdf&modal=true");
+        Assert.Contains("guide.pdf", modal);
+        Assert.DoesNotContain("class=\"topbar\"", modal);
+        Assert.DoesNotContain("Back to", modal);
     }
 
     public void Dispose()

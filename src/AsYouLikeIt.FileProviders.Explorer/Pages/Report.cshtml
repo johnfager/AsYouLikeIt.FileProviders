@@ -150,7 +150,7 @@ else if (job.Status == ReportStatus.Cancelled)
             var kind = FileKinds.For(e.Extension);
             <tr data-search="@(e.FilePath.ToLowerInvariant())">
                 <td>
-                    <a asp-page="/Details" asp-route-profile="@Model.ProfileName" asp-route-path="@e.Folder" asp-route-name="@e.FileName">@e.FileName</a>
+                    <a class="details-link" asp-page="/Details" asp-route-profile="@Model.ProfileName" asp-route-path="@e.Folder" asp-route-name="@e.FileName">@e.FileName</a>
                     <div class="folder-path muted">@(string.IsNullOrEmpty(e.Folder) ? "(root)" : e.Folder)</div>
                 </td>
                 <td class="preview">
@@ -174,9 +174,41 @@ else if (job.Status == ReportStatus.Cancelled)
     </tbody>
 </table>
 
+<dialog id="details-modal" class="modal" aria-label="File details">
+    <button type="button" class="modal-close" aria-label="Close">&times;</button>
+    <div class="modal-body"></div>
+</dialog>
+
 @section Scripts {
     <script>
         (function () {
+            // File names open their details in a pop-up. Ctrl/Cmd-click still opens the full page.
+            const modal = document.getElementById('details-modal');
+            const body = modal.querySelector('.modal-body');
+            document.getElementById('report').addEventListener('click', async ev => {
+                const link = ev.target.closest('a.details-link');
+                if (!link || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.button !== 0) return;
+                ev.preventDefault();
+                const url = new URL(link.href);
+                url.searchParams.set('modal', 'true');
+                body.innerHTML = '<p class="muted">Loading&hellip;</p>';
+                modal.showModal();
+                try {
+                    const r = await fetch(url, { credentials: 'same-origin' });
+                    body.innerHTML = r.ok ? await r.text() : '<div class="alert error">Could not load the details (' + r.status + ').</div>';
+                } catch (e) {
+                    body.innerHTML = '<div class="alert error">Could not load the details.</div>';
+                }
+            });
+            modal.querySelector('.modal-close').addEventListener('click', () => modal.close());
+            // A click on the backdrop lands on the dialog element itself, outside its content box.
+            modal.addEventListener('click', ev => {
+                if (ev.target !== modal) return;
+                const r = modal.getBoundingClientRect();
+                if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) modal.close();
+            });
+            modal.addEventListener('close', () => { body.innerHTML = ''; });
+
             const input = document.getElementById('filter');
             const rows = Array.from(document.querySelectorAll('#report tbody tr[data-search]'));
             input.addEventListener('input', () => {
