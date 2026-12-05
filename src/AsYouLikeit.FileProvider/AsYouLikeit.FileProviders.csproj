@@ -9,7 +9,9 @@
 		<Copyright>Copyright © $([System.DateTime]::Now.Year)</Copyright>
 		<Trademark></Trademark>
 		<Product>$(Title)</Product>
-		<VersionPrefix>1.2.4.0-beta</VersionPrefix>
+		<PackageId>AsYouLikeIt.FileProviders</PackageId>
+		<!-- Release builds take their version from the git tag (see RELEASING.md). -->
+		<Version>2.0.0-dev</Version>
 		<Description>
 			Provides DI for multiple file providers allowing applications to access files from virtual locations.
 			Can be extended to add implementations for AWS and other cloud providers.
@@ -21,8 +23,8 @@
 			- List file metadata in a directory
 			- Add write with buffer from a stream
 		</Description>
-		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
-		<PackageProjectUrl></PackageProjectUrl>
+		<GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+		<PackageProjectUrl>https://github.com/johnfager/AsYouLikeIt.FileProviders</PackageProjectUrl>
 		<PackageReadmeFile>README.md</PackageReadmeFile>
 		<PackageLicenseFile>LICENSE</PackageLicenseFile>
 		<RepositoryUrl>https://github.com/johnfager/AsYouLikeIt.FileProviders</RepositoryUrl>
@@ -42,7 +44,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<PackageReference Include="AsYouLikeIt.Sdk.Common" Version="4.0.0.5-beta" />
+		<PackageReference Include="AsYouLikeIt.Sdk.Common" Version="5.0.0" />
 		<PackageReference Include="Azure.Storage.Blobs" Version="12.16.0" />
 		<PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="7.0.0" />
 	</ItemGroup>

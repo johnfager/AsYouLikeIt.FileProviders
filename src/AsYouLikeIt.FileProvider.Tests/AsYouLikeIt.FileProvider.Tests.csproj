@@ -27,7 +27,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-		<ProjectReference Include="..\AsYouLikeIt.FileProvider\AsYouLikeIt.FileProviders.csproj" />
+		<ProjectReference Include="..\AsYouLikeit.FileProvider\AsYouLikeit.FileProviders.csproj" />
 	</ItemGroup>
 
 	<ItemGroup>

@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: build-test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
+    env:
+      DOTNET_NOLOGO: true
+      DOTNET_CLI_TELEMETRY_OPTOUT: true
+      # The Azure tests run against the Azurite emulator started below.
+      FILEPROVIDERS_TEST_AZURE_CONNECTION_STRING: UseDevelopmentStorage=true
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      # Node.js is preinstalled on GitHub-hosted runners.
+      - name: Start Azurite
+        run: |
+          npm install -g azurite
+          mkdir -p "$RUNNER_TEMP/azurite"
+          nohup azurite-blob --silent --location "$RUNNER_TEMP/azurite" --blobHost 127.0.0.1 --skipApiVersionCheck > "$RUNNER_TEMP/azurite.log" 2>&1 &
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --configuration Release --no-restore -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true
+
+      - name: Test
+        run: dotnet test --configuration Release --no-build --logger trx --results-directory "$GITHUB_WORKSPACE/TestResults"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results-${{ matrix.os }}
+          path: TestResults
+
+      - name: Pack
+        if: matrix.os == 'ubuntu-latest'
+        run: dotnet pack AsYouLikeit.FileProvider/AsYouLikeit.FileProviders.csproj --configuration Release --no-build --output "$GITHUB_WORKSPACE/artifacts"
+
+      - name: Upload package
+        if: matrix.os == 'ubuntu-latest'
+        uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: artifacts/*.nupkg
+
+  # Single required check for branch protection: passes only when every matrix leg passes.
+  build-and-test:
+    if: always()
+    needs: build-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check matrix result
+        run: |
+          if [ "${{ needs.build-test.result }}" != "success" ]; then
+            echo "build-test result: ${{ needs.build-test.result }}"
+            exit 1
+          fi

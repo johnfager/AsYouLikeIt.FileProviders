@@ -12,6 +12,31 @@ An implementation for physical file systems
 ### AzureBlobFileService
 An implementation for Azure Blob Storage file systems.
 
+### Configuration
+
+```json
+{
+  "EnvironmentContext": {
+    "ContentRootPath": "/var/app/files",
+    "AllowedRootPaths": [ "\\\\nas\\shared", "/mnt/exports" ]
+  },
+  "StorageAccountConfig": {
+    "StorageAccountName": "myaccount",
+    "AccessKey": "...",
+    "UseLowerCase": true
+  }
+}
+```
+
+- `FileSystemService` resolves every path under `ContentRootPath`. A full path is accepted only when it falls under one of `AllowedRootPaths`. Paths with `.` or `..` segments are rejected, and a root itself cannot be deleted.
+- `AzureBlobFileService` takes paths as `container/folder/file.ext`. Set `ConnectionString` instead of the account name and key to use a full connection string, or `UseDevelopmentStorage=true` for Azurite.
+
+### Running the tests
+
+The Azure tests need storage. Either start Azurite (`npx azurite-blob`), set `FILEPROVIDERS_TEST_AZURE_CONNECTION_STRING`, or copy `appsettings.template.json` to `appsettings.development.json` with your account details. Then run `dotnet test` from `src`.
+
+See `CHANGELOG.md` for changes and `RELEASING.md` for publishing to NuGet.
+
 ***
 
 ## Version History
