@@ -502,7 +502,7 @@ namespace AsYouLikeIt.FileProvider.Tests
             await _fileService.WriteAllBytesAsync(filePathSub, bytes1);
 
             var dirs = await _fileService.ListSubDirectoriesAsync(directoryPath);
-            Assert.Equal(1, dirs.Count);
+            Assert.Single(dirs);
 
             var files = await _fileService.ListFilesAsync(directoryPath);
 
