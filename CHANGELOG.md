@@ -7,6 +7,8 @@ Every pull request adds one line under `Unreleased`. At release time, `Unrelease
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-05
+
 ### Added
 - Azure without a stored key: with `StorageAccountName` (or `ServiceUri`) and no `AccessKey`, `AzureBlobFileService` uses Microsoft Entra ID through `DefaultAzureCredential` (managed identity in Azure, developer sign-in locally). `ManagedIdentityClientId` picks a user-assigned identity, and a constructor overload takes any `TokenCredential`.
 - `AsYouLikeIt.FileProviders.Explorer`, a local web app in the solution for browsing and changing files through `IFileService`, with Google sign-in, configurable test accounts, API-key header sign-in and a JSON API for agents, switchable local and Azure profiles, and a background file report that lists every file below a folder with image thumbnails. It is not packaged.
