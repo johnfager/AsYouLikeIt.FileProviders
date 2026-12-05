@@ -28,6 +28,16 @@ public class LoginModel : PageModel
 
     public bool HasAllowedEmails => _auth.AllowedEmails.Any(e => !string.IsNullOrWhiteSpace(e));
 
+    public bool TestAccountsAvailable => (_environment.IsDevelopment() || _auth.AllowTestIdentitiesOutsideDevelopment) && _auth.UsableTestAccounts.Any();
+
+    [BindProperty]
+    public string? UserName { get; set; }
+
+    [BindProperty]
+    public string? Password { get; set; }
+
+    public string? SignInError { get; private set; }
+
     public void OnGet() { }
 
     public IActionResult OnPostGoogle()
@@ -46,6 +56,32 @@ public class LoginModel : PageModel
             new Claim(ExplorerPolicies.LocalDeveloperClaim, "true")
         }, CookieAuthenticationDefaults.AuthenticationScheme);
         await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, new ClaimsPrincipal(identity));
+        return LocalRedirect(SafeReturnUrl());
+    }
+
+    /// <summary>Signs in one of the test accounts from configuration.</summary>
+    public async Task<IActionResult> OnPostPasswordAsync()
+    {
+        if (!TestAccountsAvailable) return Forbid();
+
+        // Compare against every account, so timing does not reveal which user names exist.
+        AuthOptions.TestAccount? match = null;
+        foreach (var account in _auth.UsableTestAccounts)
+        {
+            var nameMatches = string.Equals(account.UserName, UserName?.Trim(), StringComparison.OrdinalIgnoreCase);
+            var passwordMatches = ExplorerAuth.SecretEquals(account.Password, Password);
+            if (nameMatches && passwordMatches) match = account;
+        }
+        if (match == null)
+        {
+            SignInError = "The user name or password is incorrect.";
+            Password = null;
+            return Page();
+        }
+
+        var principal = ExplorerAuth.Principal(CookieAuthenticationDefaults.AuthenticationScheme,
+            match.DisplayName ?? match.UserName!, match.Email ?? $"{match.UserName}@test.local", "test-account:" + match.UserName);
+        await HttpContext.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme, principal);
         return LocalRedirect(SafeReturnUrl());
     }
 

@@ -29,6 +29,46 @@ Only the Google accounts listed in `Authentication:AllowedEmails` get in. An emp
 
 To skip Google while developing, set `Authentication:AllowLocalDeveloperSignIn` to `true`. The login page then shows **Continue as local developer**. It works only in the Development environment and only for requests from the same machine.
 
+## Test accounts and API keys
+
+For testing without Google, configure fake identities. Both work only in the Development environment, unless `Authentication:AllowTestIdentitiesOutsideDevelopment` is `true` (for example on a shared test server). Configured identities are let in without being listed in `AllowedEmails`.
+
+Keep the names in `appsettings.Development.json` and the secrets in user secrets:
+
+```
+dotnet user-secrets set "Authentication:TestAccounts:0:UserName" "tester"
+dotnet user-secrets set "Authentication:TestAccounts:0:Password" "<at least 8 characters>"
+dotnet user-secrets set "Authentication:ApiKeys:0:Name" "claude-agent"
+dotnet user-secrets set "Authentication:ApiKeys:0:Key" "<at least 16 characters>"
+```
+
+Generate a key with `openssl rand -base64 32`. An entry with a shorter password or key is ignored, and the app logs a warning at startup.
+
+- **Test accounts** sign in with a user name and password on the login page. `Email` and `DisplayName` are optional.
+- **API keys** authenticate any request that sends the key in the `X-Explorer-Api-Key` header. Change the header name with `Authentication:ApiKeyHeader`. Requests with the header skip the antiforgery check, because a browser can't add that header to a cross-site request. That lets agents post the page forms directly.
+
+### JSON API for agents
+
+All paths are relative to the profile's `RootPath`. Errors come back as `application/problem+json` with the library's reason.
+
+| Request | Does |
+| --- | --- |
+| `GET /api/whoami` | Shows who the key or cookie signs in as |
+| `GET /api/profiles` | Lists the profiles |
+| `GET /api/{profile}/folder?path=docs` | Lists sub-folders and files with metadata |
+| `GET /api/{profile}/metadata?path=docs/a.txt` | Gets one file's metadata |
+| `GET /api/{profile}/file?path=docs/a.txt` | Downloads a file |
+| `PUT /api/{profile}/file?path=docs/a.txt` | Creates or replaces a file from the request body |
+| `DELETE /api/{profile}/file?path=docs/a.txt` | Deletes a file |
+| `DELETE /api/{profile}/folder?path=docs` | Deletes a folder and its contents |
+
+```
+curl -H "X-Explorer-Api-Key: $KEY" "https://localhost:7180/api/Local/folder?path="
+curl -X PUT -H "X-Explorer-Api-Key: $KEY" --data-binary @notes.md "https://localhost:7180/api/Local/file?path=docs/notes.md"
+```
+
+Status codes: 401 for a missing or wrong key, 404 for a missing file or profile, 400 for a rejected path (such as `..`), and 502 when the storage service can't be reached.
+
 ## Storage profiles
 
 Each entry under `Explorer:Profiles` is one storage location, picked from the drop-down at the top of the page. A profile takes the library's own `FileProviderOptions` settings (`Provider`, `FileSystem`, `AzureBlob`), plus:
@@ -66,4 +106,4 @@ Each entry under `Explorer:Profiles` is one storage location, picked from the dr
 | Rename | `GetStreamAsync`, `WriteStreamAsync`, `DeleteAsync` (the interface has no rename) |
 | Delete, Delete folder | `DeleteAsync`, `DeleteDirectoryAndContentsAsync` |
 
-Errors from the library, such as a rejected `..` path or a missing file, are shown on the page as the library reports them.
+Errors from the library, such as a rejected `..` path or a missing file, are shown on the page as the library reports them. So is unreachable storage, such as Azurite not running.

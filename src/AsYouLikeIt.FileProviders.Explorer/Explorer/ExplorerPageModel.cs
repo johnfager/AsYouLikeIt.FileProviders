@@ -67,11 +67,15 @@ public abstract class ExplorerPageModel : PageModel
 
     public static bool IsExpected(Exception ex) => ex is ArgumentException or InvalidOperationException or IOException
         or UnauthorizedAccessException or Azure.RequestFailedException or Azure.Identity.AuthenticationFailedException
-        or Azure.Identity.CredentialUnavailableException
-        || ex.GetType().Namespace == "AsYouLikeIt.Sdk.Common.Exceptions";
+        or Azure.Identity.CredentialUnavailableException or HttpRequestException
+        || ex.GetType().Namespace == "AsYouLikeIt.Sdk.Common.Exceptions"
+        // The Azure SDK wraps repeated connection failures (storage unreachable) in an AggregateException.
+        || (ex is AggregateException agg && agg.InnerExceptions.Count > 0 && agg.InnerExceptions.All(IsExpected));
 
     public static string Describe(Exception ex) => ex switch
     {
+        AggregateException agg when agg.InnerExceptions.Count > 0 =>
+            $"The storage service could not be reached after {agg.InnerExceptions.Count} tries. Last error: {Describe(agg.InnerExceptions[^1])}",
         Azure.RequestFailedException rfe => $"Azure returned {rfe.Status} {rfe.ErrorCode}: {FirstLine(rfe.Message)}",
         // FriendlyArgumentException keeps the specific reason in its result's error list, not in Message.
         AsYouLikeIt.Sdk.Common.Exceptions.FriendlyException fe when fe.FriendlyResult?.Errors?.Count > 0 =>

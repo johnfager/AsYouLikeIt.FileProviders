@@ -54,3 +54,8 @@ input[type=text], select, textarea { font: inherit; padding: 6px 8px; border: 1p
 .editor textarea { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9rem; }
 .row-actions { display: flex; gap: 8px; }
 @media (max-width: 760px) { .tools { grid-template-columns: 1fr; } .listing .actions { white-space: normal; } }
+.signin { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.signin label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; color: var(--muted); }
+.signin input { width: 100%; }
+input[type=password] { font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+hr { border: none; border-top: 1px solid var(--line); margin: 16px 0; }

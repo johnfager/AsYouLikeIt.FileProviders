@@ -10,9 +10,19 @@ public class ExplorerAppTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "explorer-tests-" + Guid.NewGuid().ToString("N"));
 
+    private const string ApiKey = "test-agent-key-0123456789";
+    private const string ApiKeyHeader = "X-Explorer-Api-Key";
+
     private WebApplicationFactory<Program> CreateFactory(bool allowLocalSignIn = true, string environment = "Development", bool google = false) =>
         new WebApplicationFactory<Program>().WithWebHostBuilder(b => b
             .UseEnvironment(environment)
+            .UseSetting("Authentication:TestAccounts:0:UserName", "tester")
+            .UseSetting("Authentication:TestAccounts:0:Password", "correct-horse")
+            .UseSetting("Authentication:TestAccounts:0:Email", "tester@test.local")
+            .UseSetting("Authentication:TestAccounts:1:UserName", "shortpw")
+            .UseSetting("Authentication:TestAccounts:1:Password", "short")
+            .UseSetting("Authentication:ApiKeys:0:Name", "claude-agent")
+            .UseSetting("Authentication:ApiKeys:0:Key", ApiKey)
             .UseSetting("Authentication:Google:ClientId", google ? "test-client-id" : "")
             .UseSetting("Authentication:Google:ClientSecret", google ? "test-client-secret" : "")
             .UseSetting("Authentication:AllowLocalDeveloperSignIn", allowLocalSignIn ? "true" : "false")
@@ -122,6 +132,122 @@ public class ExplorerAppTests : IDisposable
         var page = await client.GetStringAsync("/?profile=Test");
         Assert.Contains("must not contain", page);
         Assert.False(File.Exists(Path.Combine(Path.GetDirectoryName(_root)!, "escape.txt")));
+    }
+
+    private static async Task<HttpResponseMessage> PasswordSignInAsync(HttpClient client, string userName, string password)
+    {
+        var token = await TokenFromAsync(client, "/Login");
+        return await client.PostAsync("/Login?handler=Password", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["UserName"] = userName,
+            ["Password"] = password
+        }));
+    }
+
+    [Fact]
+    public async Task TestAccountSignsInWithTheConfiguredPassword()
+    {
+        using var factory = CreateFactory(allowLocalSignIn: false);
+        var client = Client(factory);
+
+        var wrong = await PasswordSignInAsync(client, "tester", "wrong-password");
+        Assert.Equal(HttpStatusCode.OK, wrong.StatusCode);
+        Assert.Contains("The user name or password is incorrect.", await wrong.Content.ReadAsStringAsync());
+
+        var right = await PasswordSignInAsync(client, "TESTER", "correct-horse");
+        Assert.Equal(HttpStatusCode.Redirect, right.StatusCode);
+        Assert.Contains("tester@test.local", await client.GetStringAsync("/?profile=Test"));
+    }
+
+    [Fact]
+    public async Task TestAccountWithAShortPasswordIsIgnored()
+    {
+        using var factory = CreateFactory(allowLocalSignIn: false);
+        var response = await PasswordSignInAsync(Client(factory), "shortpw", "short");
+        Assert.Contains("The user name or password is incorrect.", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task TestAccountsAreOffOutsideDevelopment()
+    {
+        using var factory = CreateFactory(environment: "Production", google: true);
+        var client = Client(factory);
+        Assert.DoesNotContain("Test account", await client.GetStringAsync("/Login"));
+
+        var request = new HttpRequestMessage(HttpMethod.Get, "/api/whoami");
+        request.Headers.Add(ApiKeyHeader, ApiKey);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(request)).StatusCode);
+    }
+
+    [Fact]
+    public async Task ApiKeyHeaderAuthenticatesAgents()
+    {
+        using var factory = CreateFactory();
+        var client = Client(factory);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/api/whoami")).StatusCode);
+
+        var bad = new HttpRequestMessage(HttpMethod.Get, "/api/whoami");
+        bad.Headers.Add(ApiKeyHeader, "not-the-right-key-at-all");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(bad)).StatusCode);
+
+        client.DefaultRequestHeaders.Add(ApiKeyHeader, ApiKey);
+        var who = await client.GetStringAsync("/api/whoami");
+        Assert.Contains("claude-agent", who);
+        Assert.Contains("ApiKey", who);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/?profile=Test")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ApiReadsWritesAndDeletesFiles()
+    {
+        using var factory = CreateFactory();
+        var client = Client(factory);
+        client.DefaultRequestHeaders.Add(ApiKeyHeader, ApiKey);
+
+        var put = await client.PutAsync("/api/Test/file?path=agent/notes.md", new StringContent("# from an agent"));
+        Assert.Equal(HttpStatusCode.OK, put.StatusCode);
+        Assert.Contains("\"fileName\":\"notes.md\"", await put.Content.ReadAsStringAsync());
+
+        var folder = await client.GetStringAsync("/api/Test/folder?path=agent");
+        Assert.Contains("notes.md", folder);
+        Assert.Equal("# from an agent", await client.GetStringAsync("/api/Test/file?path=agent/notes.md"));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await client.DeleteAsync("/api/Test/file?path=agent/notes.md")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/Test/file?path=agent/notes.md")).StatusCode);
+
+        var traversal = await client.PutAsync("/api/Test/file?path=../escape.txt", new StringContent("x"));
+        Assert.Equal(HttpStatusCode.BadRequest, traversal.StatusCode);
+        Assert.Contains("must not contain", await traversal.Content.ReadAsStringAsync());
+
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/api/Nope/folder")).StatusCode);
+    }
+
+    [Fact]
+    public async Task ApiKeyRequestsCanPostFormsWithoutAntiforgeryButCookiesCannot()
+    {
+        using var factory = CreateFactory();
+
+        var agent = Client(factory);
+        agent.DefaultRequestHeaders.Add(ApiKeyHeader, ApiKey);
+        var byAgent = await agent.PostAsync("/?handler=NewFile&profile=Test&path=", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["name"] = "agent-form.txt",
+            ["content"] = "ok"
+        }));
+        Assert.Equal(HttpStatusCode.Redirect, byAgent.StatusCode);
+        Assert.True(File.Exists(Path.Combine(_root, "agent-form.txt")));
+
+        var browser = Client(factory);
+        await SignInAsLocalDeveloperAsync(browser);
+        var byCookie = await browser.PostAsync("/?handler=NewFile&profile=Test&path=", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["name"] = "no-token.txt",
+            ["content"] = "x"
+        }));
+        Assert.Equal(HttpStatusCode.BadRequest, byCookie.StatusCode);
+        Assert.False(File.Exists(Path.Combine(_root, "no-token.txt")));
     }
 
     public void Dispose()
