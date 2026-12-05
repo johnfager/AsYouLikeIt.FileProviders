@@ -1,6 +1,10 @@
 using System.Net;
 using System.Text.RegularExpressions;
+using AsYouLikeIt.FileProviders.Explorer.Explorer;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Hosting.Internal;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Xunit;
 
@@ -248,6 +252,83 @@ public class ExplorerAppTests : IDisposable
         }));
         Assert.Equal(HttpStatusCode.BadRequest, byCookie.StatusCode);
         Assert.False(File.Exists(Path.Combine(_root, "no-token.txt")));
+    }
+
+    [Theory]
+    [InlineData("Private/notes", "private", false)]
+    [InlineData("private/notes", "private", true)]
+    [InlineData("private", "private", true)]
+    [InlineData("privateer", "private", false)]
+    public void IsWithinIsCaseSensitive(string path, string root, bool expected)
+    {
+        // Regression: a case-insensitive check let "Private/..." count as inside the "private" root on Linux.
+        Assert.Equal(expected, PathHelper.IsWithin(path, root));
+    }
+
+    [Fact]
+    public void AzureProfileWithoutARootIsRefused()
+    {
+        var options = Options.Create(new ExplorerOptions());
+        options.Value.Profiles["Az"] = new ExplorerProfile { Provider = "AzureBlob", RootPath = " " };
+        var registry = new ProfileRegistry(options, NullLoggerFactory.Instance, new HostingEnvironment { EnvironmentName = "Development", ContentRootPath = _root });
+        var ex = Assert.Throws<InvalidOperationException>(() => registry.Get("Az"));
+        Assert.Contains("RootPath", ex.Message);
+    }
+
+    [Fact]
+    public async Task DeleteConfirmationDoesNotRunFileNamesAsScript()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "it's.txt"), "x");
+        using var factory = CreateFactory();
+        var client = Client(factory);
+        await SignInAsLocalDeveloperAsync(client);
+
+        var html = await client.GetStringAsync("/?profile=Test");
+        Assert.Contains("onsubmit=\"return confirm(this.dataset.confirm)\"", html);
+        Assert.DoesNotContain("confirm('", html);
+    }
+
+    [Fact]
+    public async Task EditorKeepsWhitespaceOnlyContent()
+    {
+        using var factory = CreateFactory();
+        var client = Client(factory);
+        await SignInAsLocalDeveloperAsync(client);
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "blank.txt"), "x");
+
+        var token = await TokenFromAsync(client, "/Edit?profile=Test&path=&name=blank.txt");
+        var save = await client.PostAsync("/Edit?profile=Test&path=&name=blank.txt", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["FileContent"] = "   \n"
+        }));
+        Assert.Equal(HttpStatusCode.Redirect, save.StatusCode);
+        Assert.Equal("   \n", File.ReadAllText(Path.Combine(_root, "blank.txt")));
+
+        token = await TokenFromAsync(client, "/?profile=Test");
+        await client.PostAsync("/?handler=NewFile&profile=Test&path=", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["name"] = "spaces.txt",
+            ["content"] = "  "
+        }));
+        Assert.Equal("  ", File.ReadAllText(Path.Combine(_root, "spaces.txt")));
+    }
+
+    [Fact]
+    public async Task EditorRefusesFilesThatAreNotUtf8()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllBytes(Path.Combine(_root, "latin1.txt"), new byte[] { (byte)'c', (byte)'a', (byte)'f', 0xE9 });
+        using var factory = CreateFactory();
+        var client = Client(factory);
+        await SignInAsLocalDeveloperAsync(client);
+
+        var html = await client.GetStringAsync("/Edit?profile=Test&path=&name=latin1.txt");
+        Assert.Contains("not valid UTF-8", html);
+        Assert.DoesNotContain("<textarea", html);
     }
 
     public void Dispose()

@@ -147,6 +147,19 @@ namespace AsYouLikeIt.FileProvider.Tests
             await _fileService.DeleteDirectoryAndContentsAsync($"{TEST_CONTAINER_NAME}/RealFolders");
         }
 
+        [Fact]
+        public async Task LongFileNamesCanBeWritten()
+        {
+            // Regression: the atomic-write temp name added the target name, so a name near the 255-character limit failed.
+            var name = new string('n', 240) + ".txt";
+            var filePath = $"{TEST_CONTAINER_NAME}/LongNames/{name}";
+            await _fileService.WriteAllTextAsync(filePath, "first");
+            await _fileService.WriteAllTextAsync(filePath, "second");
+            Assert.Equal("second", await _fileService.ReadAllTextAsync(filePath));
+            Assert.Single(Directory.GetFiles(Path.Combine(_rootPath, TEST_CONTAINER_NAME, "LongNames")));
+            await _fileService.DeleteDirectoryAndContentsAsync($"{TEST_CONTAINER_NAME}/LongNames");
+        }
+
         private FileSystemService CreateWithAllowedRoot(string allowedRoot) =>
             new FileSystemService(new EnvironmentContext { ContentRootPath = _rootPath, AllowedRootPaths = new List<string> { allowedRoot } }, null!);
 

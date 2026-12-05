@@ -26,6 +26,7 @@ Every pull request adds one line under `Unreleased`. At release time, `Unrelease
 - **Breaking:** Both services reject paths with `.` or `..` segments, null paths and null content, with `FriendlyArgumentException` or `ArgumentNullException`.
 - **Breaking:** `AzureBlobFileService` validates container names against Azure's rules before calling Azure.
 - **Breaking:** `EnvironmentContext.UseForwardSlashes` no longer affects disk access. Paths accept either slash and use the platform separator.
+- `FileSystemService` writes through a hidden temporary file in the same folder and then swaps it into place, so a failed or cancelled write never leaves a half-written file. Listings skip those temporary files.
 - `FileSystemService` lists files and folders sorted by name, so results are the same on every platform.
 - `AzureBlobFileService` reuses one `BlobServiceClient`, creates each container once per instance, and no longer creates containers on reads.
 - Not-found errors report the caller's path instead of the server's disk path.

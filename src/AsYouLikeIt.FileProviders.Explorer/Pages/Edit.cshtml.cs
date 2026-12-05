@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using System.Text;
 using AsYouLikeIt.FileProviders.Explorer.Explorer;
 using Microsoft.AspNetCore.Mvc;
@@ -17,8 +18,12 @@ public class EditModel : ExplorerPageModel
     [BindProperty(SupportsGet = true)]
     public string Name { get; set; } = string.Empty;
 
+    // Keep whitespace-only text as typed; by default model binding turns it into null.
     [BindProperty]
+    [DisplayFormat(ConvertEmptyStringToNull = false)]
     public string? FileContent { get; set; }
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     public string? LoadError { get; private set; }
     public bool CanEdit { get; private set; }
@@ -41,7 +46,16 @@ public class EditModel : ExplorerPageModel
                 LoadError = "This looks like a binary file, so it can't be edited as text. Download it instead, or upload a replacement.";
                 return Page();
             }
-            FileContent = Encoding.UTF8.GetString(bytes);
+            try
+            {
+                FileContent = StrictUtf8.GetString(bytes);
+            }
+            catch (DecoderFallbackException)
+            {
+                // Decoding loosely would swap bad bytes for U+FFFD and corrupt the file on save.
+                LoadError = "This file is not valid UTF-8 (it may use another encoding), so it can't be edited here without changing it. Download it instead.";
+                return Page();
+            }
             CanEdit = true;
         }
         catch (Exception ex) when (IsExpected(ex))

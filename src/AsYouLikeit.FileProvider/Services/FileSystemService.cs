@@ -231,8 +231,9 @@ namespace AsYouLikeIt.FileProviders.Services
 
         #region helpers
 
-        // Temporary files are named ".{file}.{32 hex}.tmp" next to the target; listings skip them.
-        private static readonly Regex TempFileName = new Regex(@"^\..+\.[0-9a-f]{32}\.tmp$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+        // Temporary files are named ".~fp-{32 hex}.tmp" (42 characters) next to the target, so any name that fits
+        // the file system's limit can be written; listings skip them.
+        private static readonly Regex TempFileName = new Regex(@"^\.~fp-[0-9a-f]{32}\.tmp$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
         private static bool IsTempFile(string name) => TempFileName.IsMatch(name);
 
@@ -243,7 +244,7 @@ namespace AsYouLikeIt.FileProviders.Services
         private static async Task WriteAtomicallyAsync(string targetPath, int bufferSize, Func<FileStream, Task> write, CancellationToken cancellationToken)
         {
             var directory = Path.GetDirectoryName(targetPath) ?? string.Empty;
-            var tempPath = Path.Combine(directory, "." + Path.GetFileName(targetPath) + "." + Guid.NewGuid().ToString("N") + ".tmp");
+            var tempPath = Path.Combine(directory, ".~fp-" + Guid.NewGuid().ToString("N") + ".tmp");
             try
             {
                 using (var fileStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))

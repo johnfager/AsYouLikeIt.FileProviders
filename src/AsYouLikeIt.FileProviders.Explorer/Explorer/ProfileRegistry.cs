@@ -37,6 +37,11 @@ public class ProfileRegistry
     public IFileService Get(string name)
     {
         var profile = Find(name) ?? throw new InvalidOperationException($"No profile named '{name}' is configured under {ExplorerOptions.SectionName}:Profiles.");
+        // Without a root, an Azure profile could reach every container in the account.
+        if (Services.FileServiceFactoryNames.IsAzure(profile.Provider) && PathHelper.Combine(profile.RootPath).Length == 0)
+        {
+            throw new InvalidOperationException($"Profile '{name}' uses Azure, so it needs a RootPath (the container name) under {ExplorerOptions.SectionName}:Profiles:{name}:RootPath.");
+        }
         return _services.GetOrAdd(name, _ => new Lazy<IFileService>(() => FileServiceFactory.Create(Prepare(profile), _loggerFactory))).Value;
     }
 

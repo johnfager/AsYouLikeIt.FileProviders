@@ -10,7 +10,7 @@ public static class PathHelper
     public static string? Parent(string path, string rootPath)
     {
         var normalized = Combine(path);
-        if (string.Equals(normalized, Combine(rootPath), StringComparison.OrdinalIgnoreCase) || normalized.Length == 0)
+        if (string.Equals(normalized, Combine(rootPath), StringComparison.Ordinal) || normalized.Length == 0)
         {
             return null;
         }
@@ -18,12 +18,15 @@ public static class PathHelper
         return i < 0 ? string.Empty : normalized[..i];
     }
 
-    /// <summary>True when <paramref name="path"/> is <paramref name="rootPath"/> or below it.</summary>
+    /// <summary>
+    /// True when <paramref name="path"/> is <paramref name="rootPath"/> or below it. Case-sensitive, because on
+    /// Linux "Private" and "private" are different folders, so a case change must not step outside the root.
+    /// </summary>
     public static bool IsWithin(string path, string rootPath)
     {
         var p = Combine(path);
         var r = Combine(rootPath);
-        return r.Length == 0 || p.Equals(r, StringComparison.OrdinalIgnoreCase) || p.StartsWith(r + "/", StringComparison.OrdinalIgnoreCase);
+        return r.Length == 0 || p.Equals(r, StringComparison.Ordinal) || p.StartsWith(r + "/", StringComparison.Ordinal);
     }
 
     /// <summary>Breadcrumb links from the profile root down to <paramref name="path"/>.</summary>

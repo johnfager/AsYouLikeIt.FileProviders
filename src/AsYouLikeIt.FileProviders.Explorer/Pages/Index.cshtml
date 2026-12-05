@@ -70,7 +70,7 @@
                 <td></td>
                 <td class="actions">
                     <form method="post" asp-page-handler="DeleteFolder" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath"
-                          onsubmit="return confirm('Delete the folder @folder and everything in it?')">
+                          data-confirm="Delete the folder @folder and everything in it?" onsubmit="return confirm(this.dataset.confirm)">
                         <input type="hidden" name="name" value="@folder" />
                         <button type="submit" class="danger">Delete folder</button>
                     </form>
@@ -96,7 +96,7 @@
                         </form>
                     </details>
                     <form method="post" asp-page-handler="Delete" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath"
-                          onsubmit="return confirm('Delete @file.FileName?')">
+                          data-confirm="Delete @file.FileName?" onsubmit="return confirm(this.dataset.confirm)">
                         <input type="hidden" name="name" value="@file.FileName" />
                         <button type="submit" class="danger">Delete</button>
                     </form>

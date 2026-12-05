@@ -7,6 +7,10 @@ namespace AsYouLikeIt.FileProviders.Explorer.Pages;
 
 public class IndexModel : ExplorerPageModel
 {
+    // IFileService has no "write only if absent", so renames in this app are serialized to stop two
+    // renames to the same name from both passing the exists check and overwriting each other.
+    private static readonly SemaphoreSlim RenameLock = new(1, 1);
+
     private readonly ExplorerOptions _options;
 
     public IndexModel(ProfileRegistry profiles, IOptions<ExplorerOptions> options, ILogger<IndexModel> logger) : base(profiles, logger)
@@ -58,15 +62,17 @@ public class IndexModel : ExplorerPageModel
         return BackToFolder();
     }
 
-    public async Task<IActionResult> OnPostNewFileAsync(string name, string? content, CancellationToken cancellationToken)
+    public async Task<IActionResult> OnPostNewFileAsync(string name, CancellationToken cancellationToken)
     {
+        // Read the raw form value: model binding turns whitespace-only text into null.
+        var content = Request.HasFormContentType ? Request.Form["content"].ToString() : string.Empty;
         if (!ResolveProfileAndPath()) return BackToFolder();
         if (string.IsNullOrWhiteSpace(name))
         {
             ErrorMessage = "Enter a file name. Use a/b/c.txt to create folders at the same time.";
             return BackToFolder();
         }
-        await TryAsync(() => Service.WriteAllTextAsync(PathHelper.Combine(CurrentPath, name), content ?? string.Empty, cancellationToken), $"Created {name}.");
+        await TryAsync(() => Service.WriteAllTextAsync(PathHelper.Combine(CurrentPath, name), content, cancellationToken), $"Created {name}.");
         return BackToFolder();
     }
 
@@ -97,15 +103,23 @@ public class IndexModel : ExplorerPageModel
         var to = PathHelper.Combine(CurrentPath, newName);
         await TryAsync(async () =>
         {
-            if (await Service.ExistsAsync(to, cancellationToken))
+            await RenameLock.WaitAsync(cancellationToken);
+            try
             {
-                throw new InvalidOperationException($"{newName} already exists.");
+                if (await Service.ExistsAsync(to, cancellationToken))
+                {
+                    throw new InvalidOperationException($"{newName} already exists.");
+                }
+                await using (var source = await Service.GetStreamAsync(from, cancellationToken))
+                {
+                    await Service.WriteStreamAsync(to, source, cancellationToken: cancellationToken);
+                }
+                await Service.DeleteAsync(from, cancellationToken);
             }
-            await using (var source = await Service.GetStreamAsync(from, cancellationToken))
+            finally
             {
-                await Service.WriteStreamAsync(to, source, cancellationToken: cancellationToken);
+                RenameLock.Release();
             }
-            await Service.DeleteAsync(from, cancellationToken);
         }, $"Renamed {name} to {newName}.");
         return BackToFolder();
     }
