@@ -467,6 +467,22 @@ public class ExplorerAppTests : IDisposable
         Assert.Contains("No access key: using Azure sign-in", await client.GetStringAsync("/?profile=NoKey"));
     }
 
+    [Fact]
+    public async Task DetailsPageShowsImagesButNotOtherFiles()
+    {
+        CreateReportTree();
+        using var factory = CreateFactory();
+        var client = Client(factory);
+        await SignInAsLocalDeveloperAsync(client);
+
+        var image = await client.GetStringAsync("/Details?profile=Test&path=img&name=pic.png");
+        Assert.Contains("class=\"image-preview\"", image);
+        Assert.Contains("handler=Thumbnail", image);
+
+        var pdf = await client.GetStringAsync("/Details?profile=Test&path=docs&name=guide.pdf");
+        Assert.DoesNotContain("image-preview", pdf);
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);

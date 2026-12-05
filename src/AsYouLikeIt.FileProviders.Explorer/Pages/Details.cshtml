@@ -13,6 +13,21 @@
 else if (Model.Metadata != null)
 {
     var m = Model.Metadata;
+    if (FileKinds.For(m.Extension ?? System.IO.Path.GetExtension(m.FileName)).IsImage)
+    {
+        <figure class="image-preview">
+            @if (m.Size <= Model.MaxPreviewBytes)
+            {
+                <a href="@Url.Page("/Report", "Thumbnail", new { profile = Model.ProfileName, file = Model.FilePath })" target="_blank" rel="noopener">
+                    <img src="@Url.Page("/Report", "Thumbnail", new { profile = Model.ProfileName, file = Model.FilePath })" alt="@Model.Name" />
+                </a>
+            }
+            else
+            {
+                <figcaption class="muted">This image is larger than @Model.MaxPreviewMegabytes MB, so it isn't previewed. Download it to view it.</figcaption>
+            }
+        </figure>
+    }
     <table class="props">
         <tr><th>ExistsAsync</th><td>@Model.Exists</td></tr>
         <tr><th>FileName</th><td>@m.FileName</td></tr>

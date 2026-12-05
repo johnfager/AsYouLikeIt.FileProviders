@@ -6,7 +6,16 @@ namespace AsYouLikeIt.FileProviders.Explorer.Pages;
 
 public class DetailsModel : ExplorerPageModel
 {
-    public DetailsModel(ProfileRegistry profiles, ILogger<DetailsModel> logger) : base(profiles, logger) { }
+    private readonly ReportOptions _reportOptions;
+
+    public DetailsModel(ProfileRegistry profiles, Microsoft.Extensions.Options.IOptions<ReportOptions> reportOptions, ILogger<DetailsModel> logger) : base(profiles, logger)
+    {
+        _reportOptions = reportOptions.Value;
+    }
+
+    /// <summary>Images up to this size are shown on the page; the same limit as report thumbnails.</summary>
+    public int MaxPreviewMegabytes => _reportOptions.MaxThumbnailMegabytes;
+    public long MaxPreviewBytes => (long)MaxPreviewMegabytes * 1024 * 1024;
 
     [BindProperty(SupportsGet = true)]
     public string Name { get; set; } = string.Empty;

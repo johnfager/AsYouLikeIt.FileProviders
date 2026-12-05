@@ -89,3 +89,5 @@ button.big { font-size: 1rem; padding: 9px 22px; }
 .nowrap { white-space: nowrap; }
 .report-link { margin-left: auto; }
 .badge.warn { background: #fef3c7; color: #92400e; }
+.image-preview { margin: 0 0 18px; }
+.image-preview img { display: block; max-width: min(100%, 720px); max-height: 70vh; height: auto; border: 1px solid var(--line); border-radius: 6px; background: repeating-conic-gradient(#f0f2f5 0 25%, #fff 0 50%) 0 0 / 16px 16px; }
