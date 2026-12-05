@@ -8,6 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -87,6 +88,7 @@ namespace AsYouLikeIt.FileProviders.Services
                 var fileInfos = dir.GetFiles();
                 foreach (var f in fileInfos)
                 {
+                    if (IsTempFile(f.Name)) continue;
                     files.Add(f.Name);
                 }
                 files.Sort(StringComparer.OrdinalIgnoreCase);
@@ -106,6 +108,7 @@ namespace AsYouLikeIt.FileProviders.Services
                 var fileInfos = dir.GetFiles().OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase);
                 foreach (var f in fileInfos)
                 {
+                    if (IsTempFile(f.Name)) continue;
                     files.Add(ToMetadata(f));
                 }
             }
@@ -151,7 +154,8 @@ namespace AsYouLikeIt.FileProviders.Services
                 throw new ArgumentNullException(nameof(data));
             }
             var fileSystemPath = GetFilePathForWrite(absoluteFilePath);
-            return File.WriteAllBytesAsync(fileSystemPath, data as byte[] ?? data.ToArray(), cancellationToken);
+            var bytes = data as byte[] ?? data.ToArray();
+            return WriteAtomicallyAsync(fileSystemPath, 81920, fs => fs.WriteAsync(bytes, 0, bytes.Length, cancellationToken), cancellationToken);
         }
 
         public async Task WriteStreamAsync(string absoluteFilePath, Stream stream, int bufferSize = 4 * 1024 * 1024, CancellationToken cancellationToken = default)
@@ -170,10 +174,7 @@ namespace AsYouLikeIt.FileProviders.Services
             }
 
             var fileSystemPath = GetFilePathForWrite(absoluteFilePath);
-            using (var fileStream = new FileStream(fileSystemPath, FileMode.Create, FileAccess.Write, FileShare.None, bufferSize, FileOptions.SequentialScan | FileOptions.Asynchronous))
-            {
-                await stream.CopyToAsync(fileStream, bufferSize, cancellationToken);
-            }
+            await WriteAtomicallyAsync(fileSystemPath, bufferSize, fs => stream.CopyToAsync(fs, bufferSize, cancellationToken), cancellationToken);
             _logger.LogInformation("Completed upload of {Path} to file system.", absoluteFilePath);
         }
 
@@ -186,7 +187,8 @@ namespace AsYouLikeIt.FileProviders.Services
                 throw new ArgumentNullException(nameof(contents));
             }
             var fileSystemPath = GetFilePathForWrite(absoluteFilePath);
-            return File.WriteAllTextAsync(fileSystemPath, contents, cancellationToken);
+            var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(contents);
+            return WriteAtomicallyAsync(fileSystemPath, 81920, fs => fs.WriteAsync(bytes, 0, bytes.Length, cancellationToken), cancellationToken);
         }
 
         public Task<Stream> GetStreamAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
@@ -228,6 +230,55 @@ namespace AsYouLikeIt.FileProviders.Services
         }
 
         #region helpers
+
+        // Temporary files are named ".~fp-{32 hex}.tmp" (42 characters) next to the target, so any name that fits
+        // the file system's limit can be written; listings skip them.
+        private static readonly Regex TempFileName = new Regex(@"^\.~fp-[0-9a-f]{32}\.tmp$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+        private static bool IsTempFile(string name) => TempFileName.IsMatch(name);
+
+        /// <summary>
+        /// Writes to a temporary file in the same folder, then swaps it into place, so readers never see a
+        /// half-written file and a failed write leaves the previous version intact.
+        /// </summary>
+        private static async Task WriteAtomicallyAsync(string targetPath, int bufferSize, Func<FileStream, Task> write, CancellationToken cancellationToken)
+        {
+            var directory = Path.GetDirectoryName(targetPath) ?? string.Empty;
+            var tempPath = Path.Combine(directory, ".~fp-" + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (var fileStream = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan))
+                {
+                    await write(fileStream).ConfigureAwait(false);
+                    await fileStream.FlushAsync(cancellationToken).ConfigureAwait(false);
+                }
+                cancellationToken.ThrowIfCancellationRequested();
+                MoveIntoPlace(tempPath, targetPath);
+            }
+            catch
+            {
+                try { File.Delete(tempPath); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                throw;
+            }
+        }
+
+        private static void MoveIntoPlace(string tempPath, string targetPath)
+        {
+            if (File.Exists(targetPath))
+            {
+                File.Replace(tempPath, targetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                return;
+            }
+            try
+            {
+                File.Move(tempPath, targetPath);
+            }
+            catch (IOException) when (File.Exists(targetPath))
+            {
+                // Another writer created the file between the check and the move.
+                File.Replace(tempPath, targetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
+            }
+        }
 
         private IFileMetadata ToMetadata(FileInfo f)
         {

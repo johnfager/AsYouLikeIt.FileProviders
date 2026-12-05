@@ -1,0 +1,26 @@
+@using System.Security.Claims
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@(ViewData["Title"] ?? "File Explorer") · AsYouLikeIt.FileProviders</title>
+    <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
+</head>
+<body>
+    <header class="topbar">
+        <a class="brand" href="/">AsYouLikeIt.FileProviders <span>Explorer</span></a>
+        @if (User.Identity?.IsAuthenticated == true)
+        {
+            <form method="post" asp-page="/Login" asp-page-handler="Logout" class="signout">
+                <span class="who">@(User.FindFirstValue(ClaimTypes.Email) ?? User.Identity.Name)</span>
+                <button type="submit" class="link">Sign out</button>
+            </form>
+        }
+    </header>
+    <main class="container">
+        @RenderBody()
+    </main>
+    @await RenderSectionAsync("Scripts", required: false)
+</body>
+</html>

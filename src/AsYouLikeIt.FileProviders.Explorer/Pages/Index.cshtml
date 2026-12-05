@@ -1,0 +1,133 @@
+@page
+@model IndexModel
+@{
+    ViewData["Title"] = Model.CurrentPath;
+}
+
+@if (Model.Profile == null)
+{
+    <div class="panel">
+        <h1>No storage profiles configured</h1>
+        <p>Add at least one profile under <code>Explorer:Profiles</code> in <code>appsettings.Development.json</code>. See the Explorer README.</p>
+    </div>
+    return;
+}
+
+<form method="get" class="profile-bar">
+    <label for="profile">Profile</label>
+    <select id="profile" name="profile" onchange="this.form.submit()">
+        @foreach (var name in Model.ProfileNames)
+        {
+            <option value="@name" selected="@(name == Model.ProfileName)">@name</option>
+        }
+    </select>
+    <span class="badge">@Model.Profile.Provider</span>
+    @if (!string.IsNullOrWhiteSpace(Model.Profile.Description))
+    {
+        <span class="muted">@Model.Profile.Description</span>
+    }
+    @if (ProfileRegistry.UsesAzureSignIn(Model.Profile))
+    {
+        <span class="badge warn" title="No AzureBlob:AccessKey is set for this profile, so the app uses your Azure account (az login).">No access key: using Azure sign-in</span>
+    }
+    <noscript><button type="submit">Switch</button></noscript>
+    <a class="button report-link" asp-page="/Report" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath">File report</a>
+</form>
+
+<nav class="crumbs" aria-label="Folder">
+    @foreach (var (name, path) in PathHelper.Breadcrumbs(Model.CurrentPath!, Model.RootPath))
+    {
+        <a asp-page="/Index" asp-route-profile="@Model.ProfileName" asp-route-path="@path">@name</a><span class="sep">/</span>
+    }
+</nav>
+
+@if (!string.IsNullOrEmpty(Model.StatusMessage))
+{
+    <div class="alert ok" role="status">@Model.StatusMessage</div>
+}
+@if (!string.IsNullOrEmpty(Model.ErrorMessage))
+{
+    <div class="alert error" role="alert">@Model.ErrorMessage</div>
+}
+@if (!string.IsNullOrEmpty(Model.LoadError))
+{
+    <div class="alert error" role="alert">Could not list this folder. @Model.LoadError</div>
+}
+
+<table class="listing">
+    <thead>
+        <tr><th>Name</th><th class="num">Size</th><th>Modified (UTC)</th><th>Type</th><th class="actions">Actions</th></tr>
+    </thead>
+    <tbody>
+        @{ var parent = PathHelper.Parent(Model.CurrentPath!, Model.RootPath); }
+        @if (parent != null)
+        {
+            <tr class="folder">
+                <td colspan="5"><a asp-page="/Index" asp-route-profile="@Model.ProfileName" asp-route-path="@parent">.. (up one folder)</a></td>
+            </tr>
+        }
+        @foreach (var folder in Model.Folders)
+        {
+            <tr class="folder">
+                <td><span class="icon" aria-hidden="true">&#128193;</span> <a asp-page="/Index" asp-route-profile="@Model.ProfileName" asp-route-path="@PathHelper.Combine(Model.CurrentPath, folder)">@folder</a></td>
+                <td class="num muted">folder</td>
+                <td></td>
+                <td></td>
+                <td class="actions">
+                    <form method="post" asp-page-handler="DeleteFolder" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath"
+                          data-confirm="Delete the folder @folder and everything in it?" onsubmit="return confirm(this.dataset.confirm)">
+                        <input type="hidden" name="name" value="@folder" />
+                        <button type="submit" class="danger">Delete folder</button>
+                    </form>
+                </td>
+            </tr>
+        }
+        @foreach (var file in Model.Files)
+        {
+            <tr>
+                <td><span class="icon" aria-hidden="true">&#128196;</span> <a asp-page="/Details" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath" asp-route-name="@file.FileName">@file.FileName</a></td>
+                <td class="num">@PathHelper.FormatSize(file.Size)</td>
+                <td>@file.LastModified.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                <td class="muted">@(file.Metadata != null && file.Metadata.TryGetValue("ContentType", out var ct) && !string.IsNullOrEmpty(ct) ? ct : file.Extension)</td>
+                <td class="actions">
+                    <a class="button" asp-page="/Index" asp-page-handler="Download" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath" asp-route-name="@file.FileName">Download</a>
+                    <a class="button" asp-page="/Edit" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath" asp-route-name="@file.FileName">Edit</a>
+                    <details class="inline">
+                        <summary class="button">Rename</summary>
+                        <form method="post" asp-page-handler="Rename" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath">
+                            <input type="hidden" name="name" value="@file.FileName" />
+                            <input type="text" name="newName" value="@file.FileName" aria-label="New name for @file.FileName" />
+                            <button type="submit">Save</button>
+                        </form>
+                    </details>
+                    <form method="post" asp-page-handler="Delete" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath"
+                          data-confirm="Delete @file.FileName?" onsubmit="return confirm(this.dataset.confirm)">
+                        <input type="hidden" name="name" value="@file.FileName" />
+                        <button type="submit" class="danger">Delete</button>
+                    </form>
+                </td>
+            </tr>
+        }
+        @if (Model.Folders.Count == 0 && Model.Files.Count == 0 && Model.LoadError == null)
+        {
+            <tr><td colspan="5" class="muted empty">This folder is empty. Upload a file or create one below.</td></tr>
+        }
+    </tbody>
+</table>
+
+<section class="tools">
+    <form method="post" enctype="multipart/form-data" asp-page-handler="Upload" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath" class="panel">
+        <h2>Upload files</h2>
+        <p class="muted">Streams each file with <code>WriteStreamAsync</code>. A file with the same name is replaced. Up to @Model.MaxUploadMegabytes MB.</p>
+        <input type="file" name="uploads" multiple required />
+        <button type="submit">Upload</button>
+    </form>
+
+    <form method="post" asp-page-handler="NewFile" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath" class="panel">
+        <h2>New text file</h2>
+        <p class="muted">Writes with <code>WriteAllTextAsync</code>. Use <code>folder/name.txt</code> to create a folder too.</p>
+        <input type="text" name="name" placeholder="notes/hello.txt" required />
+        <textarea name="content" rows="3" placeholder="Contents"></textarea>
+        <button type="submit">Create</button>
+    </form>
+</section>

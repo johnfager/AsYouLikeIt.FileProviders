@@ -1,0 +1,25 @@
+@page
+@model EditModel
+@{
+    ViewData["Title"] = "Edit " + Model.Name;
+}
+<p><a asp-page="/Index" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath">&larr; Back to @Model.CurrentPath</a></p>
+<h1>Edit @Model.Name</h1>
+
+@if (!string.IsNullOrEmpty(Model.ErrorMessage))
+{
+    <div class="alert error" role="alert">@Model.ErrorMessage</div>
+}
+@if (Model.LoadError != null)
+{
+    <div class="alert error" role="alert">@Model.LoadError</div>
+}
+@if (Model.CanEdit)
+{
+    <form method="post" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath" asp-route-name="@Model.Name" class="editor">
+        <textarea name="FileContent" rows="24" spellcheck="false">@Model.FileContent</textarea>
+        <p class="muted">Saving replaces the file with <code>WriteAllTextAsync</code> (UTF-8).</p>
+        <button type="submit">Save</button>
+        <a class="button" asp-page="/Index" asp-route-profile="@Model.ProfileName" asp-route-path="@Model.CurrentPath">Cancel</a>
+    </form>
+}

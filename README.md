@@ -46,6 +46,8 @@ Set `Provider` to `FileSystem` in development and `AzureBlob` in production (for
 
 The Azure tests need storage. Either start Azurite (`npx azurite-blob`), set `FILEPROVIDERS_TEST_AZURE_CONNECTION_STRING`, or copy `appsettings.template.json` to `appsettings.development.json` with your account details. Then run `dotnet test` from `src`.
 
+To try the library by hand, run the Explorer web app in `src/AsYouLikeIt.FileProviders.Explorer` (see its README).
+
 See `CHANGELOG.md` for changes and `RELEASING.md` for publishing to NuGet.
 
 ***

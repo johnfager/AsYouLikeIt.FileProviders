@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+	<PropertyGroup>
+		<TargetFramework>net8.0</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<IsPackable>false</IsPackable>
+		<!-- dotnet user-secrets set "Authentication:Google:ClientSecret" "..." -->
+		<UserSecretsId>asyoulikeit-fileproviders-explorer</UserSecretsId>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.AspNetCore.Authentication.Google" Version="8.0.34" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<!-- Uses the library source directly, not the NuGet package, so changes show up immediately. -->
+		<ProjectReference Include="..\AsYouLikeit.FileProvider\AsYouLikeit.FileProviders.csproj" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="AsYouLikeIt.FileProviders.Explorer.Tests" />
+	</ItemGroup>
+</Project>
