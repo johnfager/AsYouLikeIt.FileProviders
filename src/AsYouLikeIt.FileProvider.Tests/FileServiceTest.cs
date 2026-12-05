@@ -77,6 +77,27 @@ namespace AsYouLikeIt.FileProvider.Tests
             await _fileService.DeleteDirectoryAndContentsAsync($"{TEST_CONTAINER_NAME}/DirectoryExists");
         }
 
+        [Fact]
+        public async Task UploadsSetContentTypeFromExtension()
+        {
+            var basePath = $"{TEST_CONTAINER_NAME}/ContentType";
+            await _fileService.WriteAllTextAsync($"{basePath}/a.json", "{}");
+            using (var stream = new MemoryStream(new byte[] { 1, 2, 3 }))
+            {
+                await _fileService.WriteStreamAsync($"{basePath}/b.png", stream);
+            }
+            await _fileService.WriteAllBytesAsync($"{basePath}/c.unknownext", new byte[] { 1 });
+
+            Assert.Equal("application/json", (await _fileService.GetFileMetadataAsync($"{basePath}/a.json")).Metadata["ContentType"]);
+            Assert.Equal("image/png", (await _fileService.GetFileMetadataAsync($"{basePath}/b.png")).Metadata["ContentType"]);
+            Assert.Equal("application/octet-stream", (await _fileService.GetFileMetadataAsync($"{basePath}/c.unknownext")).Metadata["ContentType"]);
+
+            // ContentHash survives alongside ContentType (it was wiped by a separate header call before).
+            Assert.False(string.IsNullOrEmpty((await _fileService.GetFileMetadataAsync($"{basePath}/a.json")).Metadata["ContentHash"]));
+
+            await _fileService.DeleteDirectoryAndContentsAsync(basePath);
+        }
+
         [Theory]
         [InlineData("ab/file.txt")] // too short
         [InlineData("my_container/file.txt")] // underscore
@@ -729,6 +750,45 @@ namespace AsYouLikeIt.FileProvider.Tests
             }
             Assert.True(bytes.SequenceEqual(await _fileService.ReadAllBytesAsync(path)));
             await _fileService.DeleteAsync(path);
+        }
+
+        [Fact]
+        public async Task CancelledTokenStopsOperations()
+        {
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            var path = $"{TEST_CONTAINER_NAME}/Cancelled/x.txt";
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _fileService.WriteAllTextAsync(path, "x", cts.Token));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _fileService.ExistsAsync(path, cts.Token));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => _fileService.ListFilesAsync(TEST_CONTAINER_NAME, cts.Token));
+        }
+
+        [Fact]
+        public async Task GetStreamReadsTheWholeFile()
+        {
+            var bytes = GenerateRandomBytes(5 * 1024 * 1024 + 17);
+            var path = $"{TEST_CONTAINER_NAME}/Streamed/data.bin";
+            await _fileService.WriteAllBytesAsync(path, bytes);
+
+            using (var stream = await _fileService.GetStreamAsync(path))
+            using (var copy = new MemoryStream())
+            {
+                Assert.True(stream.CanRead);
+                await stream.CopyToAsync(copy);
+                Assert.True(bytes.SequenceEqual(copy.ToArray()));
+            }
+
+            // The stream was disposed, so the file can be deleted (it would stay locked on Windows otherwise).
+            await _fileService.DeleteAsync(path);
+        }
+
+        [Fact]
+        public void ObsoleteMetadataNameStillWorks()
+        {
+#pragma warning disable CS0618 // the obsolete alias is what this test checks
+            IFileMetadata metadata = new FileMetdataBase { FileName = "a.txt" };
+#pragma warning restore CS0618
+            Assert.IsAssignableFrom<FileMetadata>(metadata);
         }
 
         #region helpers

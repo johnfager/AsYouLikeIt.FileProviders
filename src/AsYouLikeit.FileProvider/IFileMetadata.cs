@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 using Metadata = System.Collections.Generic.IDictionary<string, string>;
@@ -9,12 +9,13 @@ namespace AsYouLikeIt.FileProviders
     {
 
         /// <summary>
-        /// Gets or sets the relative path of the file from the base directory. This is typically used for storage or display purposes.
+        /// The folder that holds the file, in the form the service accepts as a path: relative to the content root
+        /// (or a full path under an allowed root) for the file system, and "container/folder" for Azure.
         /// </summary>
         string AbsoluteDirectoryPath { get; set; }
 
         /// <summary>
-        /// Gets or sets the relative file path from the base directory. This is typically used for storage or display purposes.
+        /// The file's path, in the form the service accepts, so it can be passed straight back to the service.
         /// </summary>
         string AbsoluteFilePath { get; set; }
 

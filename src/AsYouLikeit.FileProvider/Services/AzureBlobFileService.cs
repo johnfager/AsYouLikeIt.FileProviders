@@ -15,6 +15,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace AsYouLikeIt.FileProviders.Services
@@ -60,11 +61,11 @@ namespace AsYouLikeIt.FileProviders.Services
         /// Returns true when the container exists (for a container-only path) or when at least one blob exists below the directory.
         /// Blob storage has no real directories, so an empty "directory" does not exist.
         /// </summary>
-        public async Task<bool> DirectoryExistsAsync(string absoluteDirectoryPath)
+        public async Task<bool> DirectoryExistsAsync(string absoluteDirectoryPath, CancellationToken cancellationToken = default)
         {
             var blobPath = GetBlobPath(absoluteDirectoryPath, rootPathIsOk: true);
             var blobContainerClient = _blobServiceClient.GetBlobContainerClient(blobPath.ContainerName);
-            if (!await blobContainerClient.ExistsAsync())
+            if (!await blobContainerClient.ExistsAsync(cancellationToken))
             {
                 return false;
             }
@@ -72,37 +73,37 @@ namespace AsYouLikeIt.FileProviders.Services
             {
                 return true;
             }
-            await foreach (var _ in blobContainerClient.GetBlobsAsync(prefix: blobPath.Path + "/"))
+            await foreach (var _ in blobContainerClient.GetBlobsAsync(traits: BlobTraits.None, states: BlobStates.None, prefix: blobPath.Path + "/", cancellationToken: cancellationToken))
             {
                 return true;
             }
             return false;
         }
 
-        public async Task DeleteDirectoryAndContentsAsync(string absoluteDirectoryPath)
+        public async Task DeleteDirectoryAndContentsAsync(string absoluteDirectoryPath, CancellationToken cancellationToken = default)
         {
             var blobPath = this.GetBlobPath(absoluteDirectoryPath, rootPathIsOk: true);
-            var blobContainerClient = await GetBlobContainerClientAsync(absoluteDirectoryPath, rootPathIsOk: true);
+            var blobContainerClient = await GetBlobContainerClientAsync(absoluteDirectoryPath, rootPathIsOk: true, cancellationToken: cancellationToken);
 
             // The trailing '/' matters: without it, deleting "reports/2024" would also delete "reports/2024-archive/...".
             var prefix = string.IsNullOrEmpty(blobPath.Path) ? null : blobPath.Path + "/";
-            await foreach (BlobItem blobItem in blobContainerClient.GetBlobsAsync(prefix: prefix))
+            await foreach (BlobItem blobItem in blobContainerClient.GetBlobsAsync(traits: BlobTraits.None, states: BlobStates.None, prefix: prefix, cancellationToken: cancellationToken))
             {
-                await blobContainerClient.DeleteBlobIfExistsAsync(blobItem.Name, DeleteSnapshotsOption.IncludeSnapshots);
+                await blobContainerClient.DeleteBlobIfExistsAsync(blobItem.Name, DeleteSnapshotsOption.IncludeSnapshots, cancellationToken: cancellationToken);
                 _logger.LogDebug("Deleted blob: {BlobName}", blobItem.Name);
             }
         }
 
-        public async Task<List<string>> ListSubDirectoriesAsync(string absoluteDirectoryPath)
+        public async Task<List<string>> ListSubDirectoriesAsync(string absoluteDirectoryPath, CancellationToken cancellationToken = default)
         {
             var blobPath = this.GetBlobPath(absoluteDirectoryPath, rootPathIsOk: true);
-            var blobContainerClient = await GetBlobContainerClientAsync(absoluteDirectoryPath, rootPathIsOk: true);
+            var blobContainerClient = await GetBlobContainerClientAsync(absoluteDirectoryPath, rootPathIsOk: true, cancellationToken: cancellationToken);
 
             var directories = new List<string>();
 
             var prefix = (blobPath.Path == string.Empty || blobPath.Path == null) ? blobPath.Path : blobPath.Path + "/";
 
-            await foreach (var blobHierarchyItem in blobContainerClient.GetBlobsByHierarchyAsync(prefix: prefix, delimiter: "/"))
+            await foreach (var blobHierarchyItem in blobContainerClient.GetBlobsByHierarchyAsync(traits: BlobTraits.None, states: BlobStates.None, prefix: prefix, delimiter: "/", cancellationToken: cancellationToken))
             {
                 if (blobHierarchyItem.IsPrefix && !string.Equals(blobHierarchyItem.Prefix, blobPath.Path))
                 {
@@ -114,17 +115,17 @@ namespace AsYouLikeIt.FileProviders.Services
             return directories;
         }
 
-        public async Task<List<string>> ListFilesAsync(string absoluteDirectoryPath)
+        public async Task<List<string>> ListFilesAsync(string absoluteDirectoryPath, CancellationToken cancellationToken = default)
         {
             var blobPath = this.GetBlobPath(absoluteDirectoryPath, rootPathIsOk: true);
-            var blobContainerClient = await GetBlobContainerClientAsync(absoluteDirectoryPath, rootPathIsOk: true);
+            var blobContainerClient = await GetBlobContainerClientAsync(absoluteDirectoryPath, rootPathIsOk: true, cancellationToken: cancellationToken);
 
             var files = new List<string>();
 
 
             var prefix = (blobPath.Path == string.Empty || blobPath.Path == null) ? blobPath.Path : blobPath.Path + "/";
 
-            await foreach (var blobHierarchyItem in blobContainerClient.GetBlobsByHierarchyAsync(prefix: prefix, delimiter: "/"))
+            await foreach (var blobHierarchyItem in blobContainerClient.GetBlobsByHierarchyAsync(traits: BlobTraits.None, states: BlobStates.None, prefix: prefix, delimiter: "/", cancellationToken: cancellationToken))
             {
                 if (!blobHierarchyItem.IsPrefix)
                 {
@@ -136,22 +137,22 @@ namespace AsYouLikeIt.FileProviders.Services
             return files;
         }
 
-        public async Task<List<IFileMetadata>> ListFilesWithMetadataAsync(string absoluteDirectoryPath)
+        public async Task<List<IFileMetadata>> ListFilesWithMetadataAsync(string absoluteDirectoryPath, CancellationToken cancellationToken = default)
         {
             var blobPath = this.GetBlobPath(absoluteDirectoryPath, rootPathIsOk: true);
-            var blobContainerClient = await GetBlobContainerClientAsync(absoluteDirectoryPath, rootPathIsOk: true);
+            var blobContainerClient = await GetBlobContainerClientAsync(absoluteDirectoryPath, rootPathIsOk: true, cancellationToken: cancellationToken);
 
             var files = new List<IFileMetadata>();
 
             var prefix = (blobPath.Path == string.Empty || blobPath.Path == null) ? blobPath.Path : blobPath.Path + "/";
 
-            await foreach (var blobHierarchyItem in blobContainerClient.GetBlobsByHierarchyAsync(prefix: prefix, delimiter: "/", traits: BlobTraits.All))
+            await foreach (var blobHierarchyItem in blobContainerClient.GetBlobsByHierarchyAsync(traits: BlobTraits.All, states: BlobStates.None, prefix: prefix, delimiter: "/", cancellationToken: cancellationToken))
             {
 
                 if (!blobHierarchyItem.IsPrefix)
                 {
                     var fileName = blobHierarchyItem.Blob.Name.Substring(blobPath.Path.Length).StripAllLeadingAndTrailingSlashes();
-                    var file = new FileMetdataBase
+                    var file = new FileMetadata
                     {
                         AbsoluteDirectoryPath = Format.PathMergeForwardSlashes(blobPath.ContainerName, blobPath.Path).StripAllLeadingAndTrailingSlashes(), // relative directory path from the base directory (for display/storage purposes)
                         AbsoluteFilePath = Format.PathMergeForwardSlashes(blobPath.ContainerName, blobPath.Path, fileName),
@@ -175,14 +176,14 @@ namespace AsYouLikeIt.FileProviders.Services
             return files;
         }
 
-        public async Task<IFileMetadata> GetFileMetadataAsync(string absoluteFilePath)
+        public async Task<IFileMetadata> GetFileMetadataAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
-            var (blobClient, blobPath) = await GetBlobClientAndBlobPathAsync(absoluteFilePath);
+            var (blobClient, blobPath) = await GetBlobClientAndBlobPathAsync(absoluteFilePath, cancellationToken: cancellationToken);
 
             BlobProperties properties;
             try
             {
-                properties = (await blobClient.GetPropertiesAsync()).Value;
+                properties = (await blobClient.GetPropertiesAsync(cancellationToken: cancellationToken)).Value;
             }
             catch (RequestFailedException ex) when (ex.Status == 404)
             {
@@ -194,7 +195,7 @@ namespace AsYouLikeIt.FileProviders.Services
             var directory = lastSlash < 0 ? string.Empty : blobPath.Path.Substring(0, lastSlash);
             var fileName = blobPath.Path.Substring(lastSlash + 1);
 
-            var file = new FileMetdataBase
+            var file = new FileMetadata
             {
                 AbsoluteDirectoryPath = string.IsNullOrEmpty(directory) ? blobPath.ContainerName : Format.PathMergeForwardSlashes(blobPath.ContainerName, directory),
                 AbsoluteFilePath = Format.PathMergeForwardSlashes(blobPath.ContainerName, blobPath.Path),
@@ -212,19 +213,19 @@ namespace AsYouLikeIt.FileProviders.Services
             return file;
         }
 
-        public async Task<bool> ExistsAsync(string absoluteFilePath)
+        public async Task<bool> ExistsAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
-            var blobClient = await GetBlobClientAsync(absoluteFilePath);
-            return await blobClient.ExistsAsync();
+            var blobClient = await GetBlobClientAsync(absoluteFilePath, cancellationToken);
+            return await blobClient.ExistsAsync(cancellationToken);
         }
 
-        public async Task WriteAllBytesAsync(string absoluteFilePath, IEnumerable<byte> data)
+        public async Task WriteAllBytesAsync(string absoluteFilePath, IEnumerable<byte> data, CancellationToken cancellationToken = default)
         {
             if (data == null)
             {
                 throw new ArgumentNullException(nameof(data));
             }
-            var (blobClient, blobPath) = await GetBlobClientAndBlobPathAsync(absoluteFilePath, forWrite: true);
+            var (blobClient, blobPath) = await GetBlobClientAndBlobPathAsync(absoluteFilePath, forWrite: true, cancellationToken: cancellationToken);
             var bytes = data as byte[] ?? data.ToArray();
 
             byte[] checksum;
@@ -237,24 +238,24 @@ namespace AsYouLikeIt.FileProviders.Services
             // replaces all of them (wiping ContentType), and a failure between calls leaves a half-written blob.
             var options = new BlobUploadOptions
             {
-                HttpHeaders = new BlobHttpHeaders { ContentHash = checksum },
+                HttpHeaders = new BlobHttpHeaders { ContentHash = checksum, ContentType = ContentTypes.FromFileName(blobPath.Path) },
                 Metadata = BuildMetadata(absoluteFilePath, blobPath)
             };
 
             using (var stream = new MemoryStream(bytes, writable: false))
             {
-                await blobClient.UploadAsync(stream, options);
+                await blobClient.UploadAsync(stream, options, cancellationToken);
             }
         }
 
-        public Task WriteAllTextAsync(string absoluteFilePath, string content)
+        public Task WriteAllTextAsync(string absoluteFilePath, string content, CancellationToken cancellationToken = default)
         {
             if (content == null)
             {
                 throw new ArgumentNullException(nameof(content));
             }
             var data = Encoding.UTF8.GetBytes(content);
-            return WriteAllBytesAsync(absoluteFilePath, data);
+            return WriteAllBytesAsync(absoluteFilePath, data, cancellationToken);
         }
 
         /// <summary>
@@ -263,12 +264,12 @@ namespace AsYouLikeIt.FileProviders.Services
         /// <param name="absoluteFilePath">Container and blob path, e.g. "container/folder/file.bin".</param>
         /// <param name="stream">A readable stream. It is read to the end and not disposed.</param>
         /// <param name="bufferSize">Block size in bytes. Defaults to 4 MB; at most 4000 MiB, the Azure block limit.</param>
-        public async Task WriteStreamAsync(string absoluteFilePath, Stream stream, int bufferSize = 4 * 1024 * 1024)
+        public async Task WriteStreamAsync(string absoluteFilePath, Stream stream, int bufferSize = 4 * 1024 * 1024, CancellationToken cancellationToken = default)
         {
             PathGuard.ValidateReadableStream(stream, nameof(stream));
             PathGuard.ValidateBufferSize(bufferSize, nameof(bufferSize), MaxBlockSize);
 
-            var (blockBlobClient, blobPath) = await GetBlockBlobClientAsync(absoluteFilePath);
+            var (blockBlobClient, blobPath) = await GetBlockBlobClientAsync(absoluteFilePath, cancellationToken);
 
             var blockList = new List<string>();
             int blockId = 0;
@@ -290,7 +291,7 @@ namespace AsYouLikeIt.FileProviders.Services
             byte[] hash;
             using (var md5 = MD5.Create()) // Content-MD5 is Azure's integrity header, not a security use
             {
-                while ((bytesRead = await ReadFullBlockAsync(stream, buffer)) > 0)
+                while ((bytesRead = await ReadFullBlockAsync(stream, buffer, cancellationToken)) > 0)
                 {
                     if (blockId >= MaxBlockCount)
                     {
@@ -300,7 +301,7 @@ namespace AsYouLikeIt.FileProviders.Services
                     using (var chunkStream = new MemoryStream(buffer, 0, bytesRead, writable: false))
                     {
                         string blockIdBase64 = Convert.ToBase64String(BitConverter.GetBytes(blockId));
-                        await blockBlobClient.StageBlockAsync(blockIdBase64, chunkStream);
+                        await blockBlobClient.StageBlockAsync(blockIdBase64, chunkStream, cancellationToken: cancellationToken);
                         blockList.Add(blockIdBase64);
                         blockId++;
                     }
@@ -324,37 +325,34 @@ namespace AsYouLikeIt.FileProviders.Services
             // Headers and metadata go with the commit, so the blob never exists without them.
             await blockBlobClient.CommitBlockListAsync(blockList, new CommitBlockListOptions
             {
-                HttpHeaders = new BlobHttpHeaders { ContentHash = hash },
+                HttpHeaders = new BlobHttpHeaders { ContentHash = hash, ContentType = ContentTypes.FromFileName(blobPath.Path) },
                 Metadata = BuildMetadata(absoluteFilePath, blobPath)
-            });
+            }, cancellationToken);
             _logger.LogInformation("Completed upload of {Path} to blob storage.", absoluteFilePath);
         }
 
-        public async Task<Stream> GetStreamAsync(string absoluteFilePath)
+        public async Task<Stream> GetStreamAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
-            var blobClient = await GetBlobClientAsync(absoluteFilePath);
-            var msRead = new MemoryStream();
+            var blobClient = await GetBlobClientAsync(absoluteFilePath, cancellationToken);
             try
             {
-                await blobClient.DownloadToAsync(msRead);
+                // Streams the blob in chunks instead of downloading it into memory first.
+                return await blobClient.OpenReadAsync(new BlobOpenReadOptions(allowModifications: false), cancellationToken);
             }
             catch (RequestFailedException ex) when (ex.Status == 404)
             {
-                msRead.Dispose();
                 throw new DataNotFoundException($"File not found: {absoluteFilePath}");
             }
-            msRead.Position = 0;
-            return msRead;
         }
 
-        public async Task<byte[]> ReadAllBytesAsync(string absoluteFilePath)
+        public async Task<byte[]> ReadAllBytesAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
-            var blobClient = await GetBlobClientAsync(absoluteFilePath);
+            var blobClient = await GetBlobClientAsync(absoluteFilePath, cancellationToken);
             using (var msRead = new MemoryStream())
             {
                 try
                 {
-                    await blobClient.DownloadToAsync(msRead);
+                    await blobClient.DownloadToAsync(msRead, cancellationToken);
                 }
                 catch (RequestFailedException ex) when (ex.Status == 404)
                 {
@@ -364,18 +362,18 @@ namespace AsYouLikeIt.FileProviders.Services
             }
         }
 
-        public async Task DeleteAsync(string absoluteFilePath)
+        public async Task DeleteAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
-            var blobClient = await GetBlobClientAsync(absoluteFilePath);
-            if (!await blobClient.DeleteIfExistsAsync())
+            var blobClient = await GetBlobClientAsync(absoluteFilePath, cancellationToken);
+            if (!await blobClient.DeleteIfExistsAsync(cancellationToken: cancellationToken))
             {
                 throw new DataNotFoundException($"File not found: {absoluteFilePath}");
             }
         }
 
-        public async Task<string> ReadAllTextAsync(string absoluteFilePath)
+        public async Task<string> ReadAllTextAsync(string absoluteFilePath, CancellationToken cancellationToken = default)
         {
-            var bytes = await ReadAllBytesAsync(absoluteFilePath);
+            var bytes = await ReadAllBytesAsync(absoluteFilePath, cancellationToken);
             return Encoding.UTF8.GetString(bytes);
         }
 
@@ -394,41 +392,41 @@ namespace AsYouLikeIt.FileProviders.Services
         // Containers already created (or confirmed) by this instance, so CreateIfNotExists runs once per container, not per call.
         private readonly ConcurrentDictionary<string, bool> _knownContainers = new ConcurrentDictionary<string, bool>(StringComparer.Ordinal);
 
-        private async Task<BlobContainerClient> GetBlobContainerClientAsync(string pathPrefix, bool rootPathIsOk = false)
+        private async Task<BlobContainerClient> GetBlobContainerClientAsync(string pathPrefix, bool rootPathIsOk = false, CancellationToken cancellationToken = default)
         {
             var blobPath = GetBlobPath(pathPrefix, rootPathIsOk);
-            return await GetContainerAsync(blobPath.ContainerName);
+            return await GetContainerAsync(blobPath.ContainerName, cancellationToken);
         }
 
-        private async Task<BlobContainerClient> GetContainerAsync(string containerName)
+        private async Task<BlobContainerClient> GetContainerAsync(string containerName, CancellationToken cancellationToken = default)
         {
             var blobContainerClient = _blobServiceClient.GetBlobContainerClient(containerName);
             if (!_knownContainers.ContainsKey(containerName))
             {
-                await blobContainerClient.CreateIfNotExistsAsync(PublicAccessType.None);
+                await blobContainerClient.CreateIfNotExistsAsync(PublicAccessType.None, cancellationToken: cancellationToken);
                 _knownContainers.TryAdd(containerName, true);
             }
             return blobContainerClient;
         }
 
-        private async Task<(BlobClient BlobClient, BlobPath BlobPath)> GetBlobClientAndBlobPathAsync(string absolutePath, bool forWrite = false)
+        private async Task<(BlobClient BlobClient, BlobPath BlobPath)> GetBlobClientAndBlobPathAsync(string absolutePath, bool forWrite = false, CancellationToken cancellationToken = default)
         {
             var blobPath = GetBlobPath(absolutePath);
             // Reads, exists and deletes do not create containers; a missing container simply means a missing blob.
             var blobContainerClient = forWrite
-                ? await GetContainerAsync(blobPath.ContainerName)
+                ? await GetContainerAsync(blobPath.ContainerName, cancellationToken)
                 : _blobServiceClient.GetBlobContainerClient(blobPath.ContainerName);
             return (blobContainerClient.GetBlobClient(blobPath.Path), blobPath);
         }
 
-        private async Task<(BlockBlobClient BlockBlobClient, BlobPath BlobPath)> GetBlockBlobClientAsync(string absolutePath)
+        private async Task<(BlockBlobClient BlockBlobClient, BlobPath BlobPath)> GetBlockBlobClientAsync(string absolutePath, CancellationToken cancellationToken = default)
         {
             var blobPath = GetBlobPath(absolutePath);
-            var blobContainerClient = await GetContainerAsync(blobPath.ContainerName);
+            var blobContainerClient = await GetContainerAsync(blobPath.ContainerName, cancellationToken);
             return (blobContainerClient.GetBlockBlobClient(blobPath.Path), blobPath);
         }
 
-        private async Task<BlobClient> GetBlobClientAsync(string absolutePath) => (await GetBlobClientAndBlobPathAsync(absolutePath)).BlobClient;
+        private async Task<BlobClient> GetBlobClientAsync(string absolutePath, CancellationToken cancellationToken) => (await GetBlobClientAndBlobPathAsync(absolutePath, cancellationToken: cancellationToken)).BlobClient;
 
         private BlobPath GetBlobPath(string absoluteFilePath, bool rootPathIsOk = false)
         {
@@ -494,12 +492,12 @@ namespace AsYouLikeIt.FileProviders.Services
             return value;
         }
 
-        private static async Task<int> ReadFullBlockAsync(Stream stream, byte[] buffer)
+        private static async Task<int> ReadFullBlockAsync(Stream stream, byte[] buffer, CancellationToken cancellationToken)
         {
             // Network streams often return fewer bytes than asked; fill the block so blocks stay full size.
             int total = 0;
             int read;
-            while (total < buffer.Length && (read = await stream.ReadAsync(buffer, total, buffer.Length - total)) > 0)
+            while (total < buffer.Length && (read = await stream.ReadAsync(buffer, total, buffer.Length - total, cancellationToken)) > 0)
             {
                 total += read;
             }
