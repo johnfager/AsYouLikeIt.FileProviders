@@ -111,7 +111,17 @@ namespace AsYouLikeIt.FileProvider.Tests
         public void ConstructorRejectsMissingCredentials()
         {
             Assert.Throws<ArgumentNullException>(() => new AzureBlobFileService(null!, null!));
-            Assert.Throws<ArgumentException>(() => new AzureBlobFileService(new StorageAccountConfig { StorageAccountName = "acct" }, null!));
+            Assert.Throws<ArgumentException>(() => new AzureBlobFileService(new StorageAccountConfig(), null!));
+            Assert.Throws<ArgumentException>(() => new AzureBlobFileService(new StorageAccountConfig { AccessKey = "key" }, null!));
+        }
+
+        [Fact]
+        public void AccountNameWithoutKeyUsesEntraId()
+        {
+            // No key and no connection string: the service is built for managed identity / developer sign-in.
+            // Construction makes no network call, so this only checks that it is accepted.
+            var service = new AzureBlobFileService(new StorageAccountConfig { StorageAccountName = "acct", ManagedIdentityClientId = "00000000-0000-0000-0000-000000000000" }, null!);
+            Assert.Equal(AzureBlobFileService.IDENTIFIER, service.ImplementationIdentifier);
         }
     }
 
@@ -789,6 +799,44 @@ namespace AsYouLikeIt.FileProvider.Tests
             IFileMetadata metadata = new FileMetdataBase { FileName = "a.txt" };
 #pragma warning restore CS0618
             Assert.IsAssignableFrom<FileMetadata>(metadata);
+        }
+
+        private sealed class FailingStream : Stream
+        {
+            private readonly int _failAfter;
+            private int _position;
+            public FailingStream(int failAfter) => _failAfter = failAfter;
+            public override bool CanRead => true;
+            public override bool CanSeek => false;
+            public override bool CanWrite => false;
+            public override long Length => throw new NotSupportedException();
+            public override long Position { get => _position; set => throw new NotSupportedException(); }
+            public override void Flush() { }
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                if (_position >= _failAfter) throw new IOException("Simulated network failure");
+                var n = Math.Min(count, _failAfter - _position);
+                Array.Fill(buffer, (byte)7, offset, n);
+                _position += n;
+                return n;
+            }
+            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+            public override void SetLength(long value) => throw new NotSupportedException();
+            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        }
+
+        [Fact]
+        public async Task FailedStreamWriteKeepsThePreviousFile()
+        {
+            var directory = $"{TEST_CONTAINER_NAME}/AtomicWrite";
+            var path = $"{directory}/data.txt";
+            await _fileService.WriteAllTextAsync(path, "original");
+
+            await Assert.ThrowsAsync<IOException>(() => _fileService.WriteStreamAsync(path, new FailingStream(1000), 256));
+
+            Assert.Equal("original", await _fileService.ReadAllTextAsync(path));
+            Assert.Equal(new[] { "data.txt" }, await _fileService.ListFilesAsync(directory));
+            await _fileService.DeleteDirectoryAndContentsAsync(directory);
         }
 
         #region helpers

@@ -73,5 +73,21 @@ namespace AsYouLikeIt.FileProvider.Tests
         {
             Assert.Throws<InvalidOperationException>(() => new ServiceCollection().AddFileProviders(Config(("FileProviders:Provider", "FileSystem"))));
         }
+
+        [Fact]
+        public void FactoryCreatesEachProvider()
+        {
+            var local = FileServiceFactory.Create(new FileProviderOptions { FileSystem = new EnvironmentContext { ContentRootPath = Path.GetTempPath() } });
+            Assert.IsType<FileSystemService>(local);
+
+            var azure = FileServiceFactory.Create(new FileProviderOptions
+            {
+                Provider = "AzureBlob",
+                AzureBlob = new StorageAccountConfig { ConnectionString = "UseDevelopmentStorage=true" }
+            });
+            Assert.IsType<AzureBlobFileService>(azure);
+
+            Assert.Throws<InvalidOperationException>(() => FileServiceFactory.Create(new FileProviderOptions { Provider = "Ftp" }));
+        }
     }
 }

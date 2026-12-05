@@ -1,9 +1,9 @@
 using AsYouLikeIt.FileProviders.Services;
+using Azure.Core;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using System;
 
 namespace AsYouLikeIt.FileProviders.DependencyInjection
@@ -46,34 +46,41 @@ namespace AsYouLikeIt.FileProviders.DependencyInjection
         {
             var provider = (options.Provider ?? FileProviderOptions.FileSystemProvider).Trim();
 
-            if (string.Equals(provider, FileProviderOptions.FileSystemProvider, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(provider, FileSystemService.IDENTIFIER, StringComparison.OrdinalIgnoreCase))
+            // Register the settings object for the chosen provider, so apps can read it too.
+            if (FileServiceFactory.IsFileSystem(provider) && options.FileSystem != null)
             {
-                var context = options.FileSystem ?? throw new InvalidOperationException($"{FileProviderOptions.SectionName}:FileSystem is required when Provider is FileSystem.");
-                if (string.IsNullOrWhiteSpace(context.ContentRootPath))
+                services.TryAddSingleton(options.FileSystem);
+            }
+            else if (FileServiceFactory.IsAzureBlob(provider) && options.AzureBlob != null)
+            {
+                services.TryAddSingleton(options.AzureBlob);
+            }
+
+            // Fail at startup, not on first use, when the settings are incomplete.
+            ValidateEagerly(options);
+
+            services.TryAddSingleton<IFileService>(sp => FileServiceFactory.Create(
+                options,
+                (ILoggerFactory)sp.GetService(typeof(ILoggerFactory)),
+                (TokenCredential)sp.GetService(typeof(TokenCredential))));
+
+            return services;
+        }
+
+        private static void ValidateEagerly(FileProviderOptions options)
+        {
+            var provider = (options.Provider ?? FileProviderOptions.FileSystemProvider).Trim();
+            if (FileServiceFactory.IsFileSystem(provider))
+            {
+                if (options.FileSystem == null || string.IsNullOrWhiteSpace(options.FileSystem.ContentRootPath))
                 {
                     throw new InvalidOperationException($"{FileProviderOptions.SectionName}:FileSystem:ContentRootPath is required when Provider is FileSystem.");
                 }
-                services.TryAddSingleton(context);
-                services.TryAddSingleton<IFileService>(sp => new FileSystemService(
-                    context,
-                    (ILogger<FileSystemService>)sp.GetService(typeof(ILogger<FileSystemService>)) ?? NullLogger<FileSystemService>.Instance));
             }
-            else if (string.Equals(provider, FileProviderOptions.AzureBlobProvider, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(provider, AzureBlobFileService.IDENTIFIER, StringComparison.OrdinalIgnoreCase))
-            {
-                var config = options.AzureBlob ?? throw new InvalidOperationException($"{FileProviderOptions.SectionName}:AzureBlob is required when Provider is AzureBlob.");
-                services.TryAddSingleton(config);
-                services.TryAddSingleton<IFileService>(sp => new AzureBlobFileService(
-                    config,
-                    (ILogger<AzureBlobFileService>)sp.GetService(typeof(ILogger<AzureBlobFileService>)) ?? NullLogger<AzureBlobFileService>.Instance));
-            }
-            else
+            else if (!FileServiceFactory.IsAzureBlob(provider))
             {
                 throw new InvalidOperationException($"{FileProviderOptions.SectionName}:Provider '{options.Provider}' is not supported. Use '{FileProviderOptions.FileSystemProvider}' or '{FileProviderOptions.AzureBlobProvider}'.");
             }
-
-            return services;
         }
     }
 }

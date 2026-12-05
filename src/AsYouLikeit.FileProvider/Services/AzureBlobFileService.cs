@@ -2,6 +2,9 @@ using AsYouLikeIt.Sdk.Common.Exceptions;
 using AsYouLikeIt.Sdk.Common.Extensions;
 using AsYouLikeIt.Sdk.Common.Utilities;
 using Azure;
+using Azure.Core;
+using Azure.Identity;
+using Azure.Storage;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Azure.Storage.Blobs.Specialized;
@@ -25,36 +28,75 @@ namespace AsYouLikeIt.FileProviders.Services
         public const string IDENTIFIER = nameof(AzureBlobFileService);
 
         private readonly StorageAccountConfig _storageAccountConfig;
-        private readonly string _connString;
         private readonly ILogger<AzureBlobFileService> _logger;
 
         public string ImplementationIdentifier => IDENTIFIER;
 
         public AzureBlobFileService(StorageAccountConfig storageAccountConfig, ILogger<AzureBlobFileService> logger)
+            : this(storageAccountConfig, logger, credential: null)
+        {
+        }
+
+        /// <summary>
+        /// Creates the service. The account is reached with, in order:
+        /// <see cref="StorageAccountConfig.ConnectionString"/>; then <see cref="StorageAccountConfig.StorageAccountName"/> with
+        /// <see cref="StorageAccountConfig.AccessKey"/>; then a Microsoft Entra ID token from <paramref name="credential"/>
+        /// or, when it is null, <c>DefaultAzureCredential</c> (managed identity in Azure, your developer sign-in locally).
+        /// Token access needs the "Storage Blob Data Contributor" role on the account.
+        /// </summary>
+        public AzureBlobFileService(StorageAccountConfig storageAccountConfig, ILogger<AzureBlobFileService> logger, TokenCredential credential)
         {
             _storageAccountConfig = storageAccountConfig ?? throw new ArgumentNullException(nameof(storageAccountConfig));
             _logger = logger ?? NullLogger<AzureBlobFileService>.Instance;
 
-            if (!string.IsNullOrWhiteSpace(_storageAccountConfig.ConnectionString))
+            // Clients are thread safe and meant to be reused; building one per call also re-parses the connection string.
+            _blobServiceClient = CreateServiceClient(_storageAccountConfig, credential);
+        }
+
+        private static BlobServiceClient CreateServiceClient(StorageAccountConfig config, TokenCredential credential)
+        {
+            if (!string.IsNullOrWhiteSpace(config.ConnectionString))
             {
-                _connString = _storageAccountConfig.ConnectionString;
-            }
-            else
-            {
-                if (string.IsNullOrWhiteSpace(_storageAccountConfig.StorageAccountName))
-                {
-                    throw new ArgumentException($"{nameof(StorageAccountConfig)}.{nameof(StorageAccountConfig.StorageAccountName)} is required when {nameof(StorageAccountConfig.ConnectionString)} is not set.", nameof(storageAccountConfig));
-                }
-                if (string.IsNullOrWhiteSpace(_storageAccountConfig.AccessKey))
-                {
-                    throw new ArgumentException($"{nameof(StorageAccountConfig)}.{nameof(StorageAccountConfig.AccessKey)} is required when {nameof(StorageAccountConfig.ConnectionString)} is not set.", nameof(storageAccountConfig));
-                }
-                var endpointSuffix = string.IsNullOrWhiteSpace(_storageAccountConfig.EndpointSuffix) ? "core.windows.net" : _storageAccountConfig.EndpointSuffix.Trim();
-                _connString = $"DefaultEndpointsProtocol=https;AccountName={_storageAccountConfig.StorageAccountName.Trim()};AccountKey={_storageAccountConfig.AccessKey.Trim()};EndpointSuffix={endpointSuffix}";
+                return new BlobServiceClient(config.ConnectionString);
             }
 
-            // Clients are thread safe and meant to be reused; building one per call also re-parses the connection string.
-            _blobServiceClient = new BlobServiceClient(_connString);
+            var serviceUri = GetServiceUri(config);
+
+            if (!string.IsNullOrWhiteSpace(config.AccessKey))
+            {
+                if (string.IsNullOrWhiteSpace(config.StorageAccountName))
+                {
+                    throw new ArgumentException($"{nameof(StorageAccountConfig)}.{nameof(StorageAccountConfig.StorageAccountName)} is required with {nameof(StorageAccountConfig.AccessKey)}.", nameof(config));
+                }
+                return new BlobServiceClient(serviceUri, new StorageSharedKeyCredential(config.StorageAccountName.Trim(), config.AccessKey.Trim()));
+            }
+
+            if (credential == null)
+            {
+                var options = new DefaultAzureCredentialOptions();
+                if (!string.IsNullOrWhiteSpace(config.ManagedIdentityClientId))
+                {
+                    options.ManagedIdentityClientId = config.ManagedIdentityClientId.Trim();
+                }
+                credential = new DefaultAzureCredential(options);
+            }
+            return new BlobServiceClient(serviceUri, credential);
+        }
+
+        private static Uri GetServiceUri(StorageAccountConfig config)
+        {
+            if (!string.IsNullOrWhiteSpace(config.ServiceUri))
+            {
+                return new Uri(config.ServiceUri.Trim());
+            }
+            if (string.IsNullOrWhiteSpace(config.StorageAccountName))
+            {
+                throw new ArgumentException(
+                    $"Set {nameof(StorageAccountConfig)}.{nameof(StorageAccountConfig.ConnectionString)}, {nameof(StorageAccountConfig.ServiceUri)} or {nameof(StorageAccountConfig.StorageAccountName)}.",
+                    nameof(config));
+            }
+            var endpointSuffix = string.IsNullOrWhiteSpace(config.EndpointSuffix) ? "core.windows.net" : config.EndpointSuffix.Trim();
+            return new Uri($"https://{config.StorageAccountName.Trim()}.blob.{endpointSuffix}");
         }
 
         /// <summary>
